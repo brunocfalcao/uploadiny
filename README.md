@@ -183,7 +183,8 @@ certificate verification remains enabled.
 
 The browser uses 30-second control requests and ten-minute file/publication
 requests, matching the iPhone limits. Cancel stops the active transfer and
-cancels its unpublished draft. A lost final response asks the owner to check
+cancels its unpublished draft, including a draft whose start response arrives
+after Cancel was pressed. A lost final response asks the owner to check
 the project before uploading again; completed groups cannot be cancelled.
 The iPhone requires a successful current-project last-upload lookup in append
 mode. A failed lookup offers retry and retains prepared media and notes.
@@ -192,7 +193,8 @@ copy is removed while review originals remain available for sign-in/retry.
 
 The gallery pages 24 completed chunks and fetches full feedback when a file
 opens. Direct links to older files retain navigation within their chunk.
-Transfer choices are reused within the page and invalidated after changes.
+Transfer choices load only when the owner opens “Move or copy this file”, are
+reused within the page and are invalidated after changes.
 Recording posters retain at most 8 MiB of decoded data-URL string storage in
 an LRU cache; expired posters can be regenerated from the private original.
 
@@ -265,10 +267,28 @@ verification and signed physical iPhone 0.15.2 build 39 installation, launch,
 and running-process proof. It shipped the recovery, queue-handoff, editor,
 orientation, canonical-recovery and Share Extension reliability repairs.
 
-The release candidate is **v0.17.0, candidate, not deployed**, with iPhone
-version **0.17.0 build 45**. Since v0.17.0, non-blank feedback dictated on the iPhone (`api.chunks.append`) is corrected for spelling, grammar and speech-recognition mishearings by the same OpenClaw `uploadiny` agent through a separate root-owned text bridge (`bin/uploadiny-correct.py`). The corrected text replaces the original without confirmation and the original is not kept (Bruno's decision, 11 November 2026). Website-entered feedback is never corrected; a website edit made before the correction lands wins. Any failure leaves the dictated text unchanged. Until the bridge is installed with its exact sudoers grant on the host, every correction fails closed.
+The release candidate is **v0.17.1, candidate, not deployed**, with iPhone
+version **0.17.1 build 46**. It ships the verified overnight-scan repairs:
+Back pressed while a file is still loading no longer reopens the file being
+left, and the file kept on screen keeps refreshing a pending description.
+Choosing or adding a note clears an earlier mark selection, so Delete removes
+only what is selected. Callout resize grab areas reach 40 px on desktop and
+44 px on touch without overlapping. Move/copy destinations load on demand.
+Cancel during draft creation deletes a draft that arrives late. Copies of
+extensionless images no longer gain a trailing dot, and missing-counter
+recovery counts older trailing-dot names. A dictated correction that would push
+a note past the 50,000-character feedback limit is discarded. The generated
+first-login credentials file is private from its first write. Report pages past
+the end read no report bytes when the count is cached, and adding a file to a
+draft no longer reloads the draft's earlier files. No migration, environment
+key or dependency change.
 
-v0.17.0 also carries the unshipped v0.16.4 repairs. v0.16.4 restores in-place retry when the Share Extension
+v0.17.0 (`8f569a3ce1`) completed FAST shipping on 11 November 2026 at
+23:07:30 UTC in 129 seconds. Its matching completed receipt records website/API
+and signed physical iPhone 0.17.0 build 45 installation, launch and process
+proof. It shipped the unshipped v0.16.4 repairs below and, since v0.17.0, non-blank feedback dictated on the iPhone (`api.chunks.append`) is corrected for spelling, grammar and speech-recognition mishearings by the same OpenClaw `uploadiny` agent through a separate root-owned text bridge (`bin/uploadiny-correct.py`). The corrected text replaces the original without confirmation and the original is not kept (Bruno's decision, 11 November 2026). Website-entered feedback is never corrected; a website edit made before the correction lands wins. Any failure leaves the dictated text unchanged. Until the bridge is installed with its exact sudoers grant on the host, every correction fails closed.
+
+v0.17.0 also carried the then-unshipped v0.16.4 repairs. v0.16.4 restores in-place retry when the Share Extension
 cannot prepare a shared attachment, retaining prepared files and notes. No
 upload begins until all attachments are ready; unsupported formats stay rejected.
 Generic movie providers cannot acquire screenshot metadata from a misleading name.
@@ -289,7 +309,8 @@ are removed. Other locked package versions are unchanged.
 One additive migration adds nullable `upload_images.description_attempt` before
 new job code is activated. Previously shipped migration files are unchanged;
 previous code tolerates the new column. No `--migrations-reviewed` flag or new
-environment key is required. No production or device deployment of v0.16.4 or v0.17.0 has occurred.
+environment key is required. v0.16.4 itself was never shipped separately; its repairs reached production in
+v0.17.0.
 
 v0.16.3 (`1120428af7`) completed FAST shipping on 6 November 2026 at
 21:07:47 UTC in 120 seconds. Matching completed receipts record website/API

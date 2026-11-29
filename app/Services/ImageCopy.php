@@ -17,7 +17,8 @@ class ImageCopy
         $disk = Storage::disk('local');
         $sequence = app(UploadSequence::class)->current() + 1;
         $uuid = (string) Str::uuid();
-        $name = 'upload-'.$sequence.'.'.pathinfo($source->name, PATHINFO_EXTENSION);
+        $extension = pathinfo($source->name, PATHINFO_EXTENSION);
+        $name = 'upload-'.$sequence.($extension !== '' ? '.'.$extension : '');
         $path = 'images/'.$uuid.'__'.$name;
         $annotated = $source->annotated_path && ! $clean ? 'annotations/'.$uuid.'-'.Str::uuid().'.png' : null;
         $copies = [$source->path => $path];

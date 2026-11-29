@@ -167,6 +167,35 @@ class UploadSequenceTest extends TestCase
         $this->assertSame('source bytes', $disk->get($source->path));
     }
 
+    public function test_copy_of_an_extensionless_upload_gets_no_trailing_dot(): void
+    {
+        [$project, $source, $target, $disk] = $this->prepareCopy();
+        $source->update(['name' => 'upload-17']);
+
+        $copy = app(PrivateFileWrites::class)->transaction(fn (PrivateFileWrites $writes): UploadImage => app(ImageCopy::class)->intoChunk($source->fresh(), $target, $project->id, $writes));
+
+        $this->assertSame('upload-121', $copy->name);
+        $this->assertStringEndsWith('__upload-121', $copy->path);
+        $disk->assertExists($copy->path);
+
+        $withExtension = app(PrivateFileWrites::class)->transaction(fn (PrivateFileWrites $writes): UploadImage => app(ImageCopy::class)->intoChunk($source->fresh()->forceFill(['name' => 'upload-17.png']), $target, $project->id, $writes));
+        $this->assertSame('upload-122.png', $withExtension->name);
+    }
+
+    public function test_missing_counter_counts_legacy_trailing_dot_names_issued_to_extensionless_copies(): void
+    {
+        [$project, $source, , $disk] = $this->prepareCopy();
+        $source->update(['name' => 'upload-500.']);
+        $this->assertSame(1, $source->id);
+        $disk->delete('.uploadiny-sequence');
+        $this->actingAs(User::factory()->create(['email' => 'legacy-dot-sequence@example.test']));
+
+        $this->postJson(route('chunks.store', $project), ['files' => [UploadedFile::fake()->image('recover.png')]])
+            ->assertCreated()->assertJsonPath('images.0.name', 'upload-501.png');
+        $this->assertSame('501', $disk->get('.uploadiny-sequence'));
+        $this->assertSame('upload-500.', $source->fresh()->name);
+    }
+
     /** @return array{Project, object} */
     private function prepareUpload(): array
     {

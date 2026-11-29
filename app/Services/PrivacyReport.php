@@ -84,7 +84,9 @@ final class PrivacyReport
         $total = 0;
         $lineNumber = 0;
         try {
-            foreach ($this->lines($handle) as [$line, $bytes, $truncated]) {
+            // A fresh cached count proves this page starts past the last entry: no report bytes are read.
+            $pastEnd = $knownTotal !== null && $first >= $knownTotal;
+            foreach ($pastEnd ? [] : $this->lines($handle) as [$line, $bytes, $truncated]) {
                 $lineNumber++;
                 if (trim($line) === '' && ! $truncated) {
                     continue;

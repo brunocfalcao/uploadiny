@@ -14,6 +14,8 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Mockery;
+use RuntimeException;
 use Tests\TestCase;
 
 class ReleaseSafeguardsTest extends TestCase
@@ -164,6 +166,63 @@ class ReleaseSafeguardsTest extends TestCase
         $this->artisan('uploadiny:account', ['email' => 'retry@example.test', '--generate' => true])->assertSuccessful();
         Storage::disk('local')->assertExists('initial-login.txt');
         $this->assertSame(1, User::query()->where('email', 'retry@example.test')->count());
+    }
+
+    public function test_initial_credentials_are_private_from_their_first_write_even_under_a_permissive_umask(): void
+    {
+        Storage::fake('local');
+        $disk = Storage::disk('local');
+        $seen = [];
+        $proxy = Mockery::mock($disk);
+        $proxy->shouldReceive('put')->andReturnUsing(function (string $path, string $contents) use ($disk, &$seen): bool {
+            $stored = $disk->put($path, $contents);
+            $seen[$path] = sprintf('%04o', fileperms($disk->path($path)) & 0777);
+
+            return $stored;
+        });
+        Storage::shouldReceive('disk')->with('local')->andReturn($proxy);
+        $original = umask(0022);
+
+        try {
+            $this->artisan('uploadiny:account', ['email' => 'private-first@example.test', '--generate' => true])->assertSuccessful();
+            $afterCommand = umask();
+        } finally {
+            umask($original);
+        }
+
+        $this->assertSame(0022, $afterCommand);
+        $this->assertNotEmpty($seen);
+        $this->assertSame(array_fill_keys(array_keys($seen), '0600'), $seen);
+        $this->assertSame('0600', sprintf('%04o', fileperms($disk->path('initial-login.txt')) & 0777));
+        $this->assertStringContainsString('Email: private-first@example.test', $disk->get('initial-login.txt'));
+        $this->assertSame(['initial-login.txt'], $disk->allFiles());
+    }
+
+    public function test_an_interrupted_initial_credential_write_leaves_no_credentials_file_and_restores_the_umask(): void
+    {
+        Storage::fake('local');
+        $disk = Storage::disk('local');
+        $proxy = Mockery::mock($disk);
+        $proxy->shouldReceive('move')->andThrow(new RuntimeException('interrupted before publication'));
+        Storage::shouldReceive('disk')->with('local')->andReturn($proxy);
+        $original = umask(0022);
+
+        $thrown = null;
+        try {
+            try {
+                $this->artisan('uploadiny:account', ['email' => 'interrupted@example.test', '--generate' => true])->run();
+            } catch (RuntimeException $error) {
+                $thrown = $error;
+            }
+            $afterCommand = umask();
+        } finally {
+            umask($original);
+        }
+
+        $this->assertSame('interrupted before publication', $thrown?->getMessage());
+        $this->assertSame(0022, $afterCommand);
+        $this->assertSame([], $disk->allFiles());
+        $this->assertFalse(User::query()->where('email', 'interrupted@example.test')->exists());
     }
 
     public function test_large_accepted_screenshots_are_rejected_before_reading_under_the_process_memory_budget(): void

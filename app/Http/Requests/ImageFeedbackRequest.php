@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Requests;
 
+use App\UploadImage;
 use Illuminate\Foundation\Http\FormRequest;
 
 class ImageFeedbackRequest extends FormRequest
@@ -17,7 +18,7 @@ class ImageFeedbackRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'comments' => ['present', 'nullable', 'string', 'max:50000'],
+            'comments' => ['present', 'nullable', 'string', 'max:'.UploadImage::FEEDBACK_MAX_CHARACTERS],
             'annotations' => ['present', 'array', 'max:1000'],
             'annotations.*.tool' => ['required', 'in:pen,arrow,line,rectangle,ellipse,callout'],
             'annotations.*.text' => ['present_if:annotations.*.tool,callout', 'nullable', 'string', 'max:50000'],

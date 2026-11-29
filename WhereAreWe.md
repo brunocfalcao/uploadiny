@@ -1,5 +1,45 @@
 # Where Are We — Uploadiny
 
+## 2026-11-29 — v0.17.1 candidate, not deployed
+
+- Baseline: completed v0.17.0 (`8f569a3ce1`); the candidate is all eligible
+  uncommitted source on top of it. Local agent/tool configuration (`.agents/`,
+  `.ai/`, `.claude/`, `.codex/`, `.mcp.json`, root and mobile
+  `AGENTS.md`/`CLAUDE.md`) is excluded and preserved.
+- iPhone version 0.17.1 build 46 (version bump only; no native source change).
+- Scope: verified fixes from the 11 and 18 November overnight scans, all
+  processed through `/do fix` on 29 November 2026. Browser: Back during a
+  pending file load no longer reopens the left file, and the kept file keeps
+  refreshing a pending description; choosing or adding a note clears an
+  earlier mark selection; callout resize grab areas reach 40 px desktop /
+  44 px touch outside the box; move/copy destinations load when that section
+  opens; Cancel during draft creation deletes a draft that arrives late.
+  Server: extensionless copies no longer gain a trailing dot and missing-counter
+  recovery counts older trailing-dot names; corrections longer than the
+  50,000-character feedback limit are discarded; the first-login credentials
+  file is written privately to a temporary file and then published; past-end
+  report pages read no report bytes when the count is cached; draft appends
+  read back only the new file. One duplicate orientation test was merged.
+- No migration, no new environment key, no dependency change. FAST recommended.
+- Passed: full PHP suite 297 tests / 3083 assertions, Pint, PHP syntax
+  (20 changed files), Composer validation, locked root and mobile `npm ci`,
+  Vite build, 168 web tests, mobile TypeScript and 36 native checks
+  (zero skips). A regenerated unsigned Xcode Release compilation was not rerun
+  because no native source changed; shipping performs the signed build.
+- Browser/Safari visual acceptance of the new grab areas and physical Share
+  Sheet acceptance remain unverified. No deployment, device installation, PHP
+  quality gate, backup or CI/CD in preparation.
+
+## 2026-11-29 — Previous v0.17.0 deployment receipt reconciled
+
+Matching completed `deployed.json` and `current.json` run
+`3e515200770f49dcabaa99f69bf15273` records v0.17.0 (`8f569a3ce1`)
+completed FAST shipping on 11 November 2026 at 23:07:30 UTC in 129 seconds,
+with website/API and signed physical iPhone 0.17.0 build 45 installation,
+launch and process proof. v0.17.0 also delivered the v0.16.4 repairs, which
+were never shipped on their own. This preparation made no fresh production
+connection. The candidate entries below remain historical preparation records.
+
 ## 2026-11-12 — v0.17.0 candidate, not deployed
 
 - Baseline: completed v0.16.3 (`1120428af7`). Includes the tagged but unshipped

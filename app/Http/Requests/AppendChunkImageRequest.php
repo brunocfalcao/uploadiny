@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Requests;
 
 use App\Services\PrivacyReport;
+use App\UploadImage;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Http\UploadedFile;
@@ -21,7 +22,7 @@ class AppendChunkImageRequest extends FormRequest
     {
         return [
             'file' => ['required', 'file', 'max:97280', $this->sharesPrivacyReport() ? $this->privacyReportRule() : 'mimes:jpg,jpeg,png,gif,webp,bmp,mp4,mov,m4v'],
-            'comments' => ['nullable', 'string', 'max:50000'],
+            'comments' => ['nullable', 'string', 'max:'.UploadImage::FEEDBACK_MAX_CHARACTERS],
         ];
     }
 

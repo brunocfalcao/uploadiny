@@ -28,7 +28,7 @@ $proxy = Mockery::mock($disk);
 $proxy->shouldReceive('path')->andReturnUsing(fn (string $path): string => $disk->path($path));
 $proxy->shouldReceive('delete')->andReturnUsing(fn (string|array $paths): bool => $disk->delete($paths));
 $proxy->shouldReceive('put')->andReturnUsing(function (string $path, string $contents) use ($disk, $directory, $name): bool {
-    if ($name === 'a' && $path === 'initial-login.txt') {
+    if ($name === 'a' && $path === 'initial-login.txt.next') {
         touch($directory.'/ready');
         $deadline = microtime(true) + 5;
         while (! is_file($directory.'/resume') && microtime(true) < $deadline) {

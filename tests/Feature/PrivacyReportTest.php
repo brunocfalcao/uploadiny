@@ -42,6 +42,11 @@ class PrivacyReportTest extends TestCase
                 $this->assertGreaterThan(95000000, $result[$method]['cold']);
                 $this->assertLessThan(300000, $result[$method]['warm']);
             }
+            $this->assertSame(0, $result['out_of_range']['bytes']);
+            $this->assertSame([
+                'page' => 1000000, 'per_page' => 200, 'total_entries' => 95000, 'first_entry' => null, 'last_entry' => null,
+                'has_previous' => true, 'has_next' => false, 'entries' => [],
+            ], $result['out_of_range']['page']);
             $this->assertSame("replacement\n", $result['replaced']['text']);
             $this->assertSame(12, $result['replaced']['total_bytes']);
             $this->assertSame(1, $result['replaced_entries']);
@@ -51,6 +56,23 @@ class PrivacyReportTest extends TestCase
                 unlink($path);
             }
         }
+    }
+
+    public function test_pages_around_the_end_stay_exact_with_and_without_a_cached_count(): void
+    {
+        Storage::fake('local');
+        $image = UploadImage::factory()->create(['mime_type' => UploadImage::PRIVACY_REPORT_MIME_TYPE]);
+        Storage::disk('local')->put($image->path, implode("\n", array_map(static fn (int $n): string => $n === 3 ? '' : 'line '.$n, range(1, 401)))."\n");
+        $report = app(PrivacyReport::class);
+
+        // 401 physical lines, one blank: 400 entries, exactly two full pages.
+        $cold = ['last' => $report->page($image, 2), 'empty' => $report->page($image, 3), 'far' => $report->page($image, 50)];
+        $warm = ['last' => $report->page($image, 2), 'empty' => $report->page($image, 3), 'far' => $report->page($image, 50)];
+
+        $this->assertSame($cold, $warm);
+        $this->assertSame([400, 201, 400, true, false, 200], [$warm['last']['total_entries'], $warm['last']['first_entry'], $warm['last']['last_entry'], $warm['last']['has_previous'], $warm['last']['has_next'], count($warm['last']['entries'])]);
+        $this->assertSame([3, 400, null, null, true, false, []], [$warm['empty']['page'], $warm['empty']['total_entries'], $warm['empty']['first_entry'], $warm['empty']['last_entry'], $warm['empty']['has_previous'], $warm['empty']['has_next'], $warm['empty']['entries']]);
+        $this->assertSame([50, 400, null, null, true, false, []], [$warm['far']['page'], $warm['far']['total_entries'], $warm['far']['first_entry'], $warm['far']['last_entry'], $warm['far']['has_previous'], $warm['far']['has_next'], $warm['far']['entries']]);
     }
 
     public function test_report_reads_keep_working_when_the_derived_count_cache_is_unavailable(): void

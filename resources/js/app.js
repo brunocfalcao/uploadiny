@@ -91,6 +91,7 @@ if (workspace) {
     let uploadRequest = null;
     let pollTimer = null;
     let loadGeneration = 0;
+    let loadingId = null;
     let reportPage = 1;
     let reportHasNext = false;
     let reportRequest = 0;
@@ -129,7 +130,7 @@ if (workspace) {
         point: event => positionOnCanvas(event, canvas),
         getStrokes: () => strokes, editable: () => Boolean(source) && !operations.saving && !operations.navigating && !operations.transferring,
         color: () => ink.value, width: () => normalizedStrokeWidth(thickness.value, canvas.width),
-        onSelect: stroke => { ink.value = stroke.color; thickness.value = Math.round(stroke.width * canvas.width); updateInkControls(); },
+        onSelect: stroke => { selectedIndex = null; ink.value = stroke.color; thickness.value = Math.round(stroke.width * canvas.width); updateInkControls(); repaint(); },
         replace: (next, changed = false) => { strokes = next; if (changed) setDirty(); repaint(); },
         commit: (before, next) => { ({ strokes, undo, redo } = commitDrawingHistory({ strokes: before, undo, redo }, next)); setDirty(); repaint(); },
     });
@@ -222,7 +223,18 @@ if (workspace) {
             progress.querySelector('span').textContent = `${index + 1} / ${files.length} · ${percent}%`;
         }
         try {
-            const draft = await request(config.upload_url, { signal: uploadController.signal, method: 'POST', body: JSON.stringify(appendTo ? { image_count: files.length, append_to: appendTo } : { image_count: files.length }) });
+            // Cancel never aborts the draft request itself: the server may already have created the draft, and an aborted request
+            // would lose its id. The page is released at once; a draft that arrives afterwards is discarded (the phone share sheet does the same).
+            const starting = request(config.upload_url, { method: 'POST', body: JSON.stringify(appendTo ? { image_count: files.length, append_to: appendTo } : { image_count: files.length }) });
+            const cancelSignal = uploadController.signal;
+            const draft = await new Promise((resolve, reject) => {
+                const stop = () => {
+                    reject(new Error('Upload cancelled.'));
+                    starting.then(late => request(`/chunks/${late.id}`, { method: 'DELETE', timeoutMs: 10000 })).catch(() => { /* A start that never answered stays with the one-day cleanup. */ });
+                };
+                cancelSignal.addEventListener('abort', stop, { once: true });
+                starting.then(started => { cancelSignal.removeEventListener('abort', stop); resolve(started); }, error => { cancelSignal.removeEventListener('abort', stop); reject(error); });
+            });
             chunkId = draft.id;
             uploadingChunk = chunkId;
             for (let index = 0; index < files.length; index++) {
@@ -307,14 +319,25 @@ if (workspace) {
             const card = chunkCard(id);
             updateMembership(card, [...(card ? membership(card) : currentChunk()), copy.id]);
             if (chunkIdentity(id) === workspace.dataset.latest) workspace.dataset.latestCount = String(Number(workspace.dataset.latestCount) + 1);
-            chunkDestinations = null; pageVersion++;
+            invalidateDestinations(); pageVersion++;
         } catch (error) { notify(error.message, true); }
         finally { operations.transferring = false; comments.disabled = false; updateChunkNavigation(); }
         if (!copy) return;
         await openImage(copy.id);
         if (active?.id === copy.id) notify("Duplicated — you're editing the copy.");
     });
-    function finishNavigation() { operations.navigating = false; comments.disabled = false; updateChunkNavigation(); }
+    function finishNavigation() { operations.navigating = false; loadingId = null; comments.disabled = false; updateChunkNavigation(); }
+    // History decides which view the owner sees: a file request that is still pending (or still decoding, for Back
+    // to the gallery) is invalidated so its late result cannot rewrite the address or reopen the editor.
+    function cancelPendingLoad(keep = false) {
+        if (!operations.navigating || keep) return;
+        loadGeneration++;
+        finishNavigation();
+        document.getElementById('save-feedback').disabled = !active;
+        // The cancelled load had already retired the shown file's description poll; resume it under the new generation.
+        const state = document.getElementById('vision-status').dataset.state;
+        if (active && ['pending', 'processing'].includes(state)) showDescription({ ...active, description_status: state }, loadGeneration, active.id);
+    }
     function scheduleAutosave() {
         clearTimeout(autosaveTimer);
         if (unavailableChunkFiles !== null) return;
@@ -400,15 +423,17 @@ if (workspace) {
                 finishNavigation();
                 return;
             }
+            cancelPendingLoad();
             await closeEditor();
             if (active) syncImageUrl(active.id);
             return;
         }
-        if (active?.id === id) return;
-        if (!chunkGroups.some(files => files.includes(id))) {
+        if (!chunkGroups.some(files => files.includes(id)) && active?.id !== id) {
             syncImageUrl(active?.id ?? null);
             return;
         }
+        cancelPendingLoad(active?.id === id && loadingId === id);
+        if (active?.id === id) return;
         await openImage(id, false, true);
         if (active && active.id !== id) syncImageUrl(active.id);
     });
@@ -442,7 +467,7 @@ if (workspace) {
         if (draft || eraseStart || calloutEditor.busy()) { notify('Finish your current drawing before switching files.'); return; }
         calloutEditor.finishText();
         if (dirty && !await saveFeedback()) return;
-        operations.navigating = true; comments.disabled = true; updateChunkNavigation();
+        operations.navigating = true; loadingId = id; comments.disabled = true; updateChunkNavigation();
         document.getElementById('save-feedback').disabled = true;
         const generation = ++loadGeneration;
         const openingChunkId = chunkIdentity(id);
@@ -457,7 +482,7 @@ if (workspace) {
             active = data; activeChunkId = openingChunkId; dirty = false; source = null;
             rememberChunkFile(viewStore, chunkIdentity(data.id), data.id);
             syncImageUrl(data.id, fromGallery && !fromUrl ? 'push' : 'replace');
-            loadChunkDestinations(data.id);
+            showTransferDestinations(data.id);
             ({ strokes, undo, redo } = resetDrawingHistory(data.annotations)); draft = null; eraseStart = null; zoom = 1; fitView = true;
             comments.value = data.comments;
             saveState.textContent = '';
@@ -826,7 +851,7 @@ if (workspace) {
             const point = positionOnCanvas(event, canvas);
             const tolerance = 10 * canvas.width / canvas.getBoundingClientRect().width;
             const index = strokes.findLastIndex(stroke => annotationContainsPoint(stroke, point, canvas.width, canvas.height, tolerance));
-            selectedIndex = index < 0 ? null : index; repaint(); return;
+            selectedIndex = index < 0 ? null : index; if (selectedIndex !== null) calloutEditor.reset(); repaint(); return;
         }
         canvas.setPointerCapture(event.pointerId);
         drawingPointer = event.pointerId;
@@ -921,7 +946,19 @@ if (workspace) {
         finally { if (generation === loadGeneration && active?.id === id) document.getElementById('retry-description').disabled = false; }
     });
     let chunkDestinations = null;
+    let destinationsShownFor = null;
     const targetChunk = document.getElementById('target-chunk');
+    const fileActions = document.getElementById('file-actions');
+    function invalidateDestinations() { chunkDestinations = null; destinationsShownFor = null; }
+    // The destination list is only requested while the transfer controls are open; closed controls start from a neutral chooser.
+    function showTransferDestinations(id) {
+        destinationsShownFor = null;
+        if (fileActions.open) { loadChunkDestinations(id); return; }
+        targetChunk.replaceChildren(new Option('Choose an upload chunk…', ''));
+        document.getElementById('copy-to-chunk').disabled = true;
+        document.getElementById('move-to-chunk').disabled = true;
+    }
+    fileActions.addEventListener('toggle', () => { if (fileActions.open && active && destinationsShownFor !== active.id) loadChunkDestinations(active.id); });
     async function loadChunkDestinations(id) {
         targetChunk.replaceChildren(new Option('Loading upload chunks…', ''));
         document.getElementById('copy-to-chunk').disabled = true;
@@ -935,6 +972,7 @@ if (workspace) {
             for (const chunk of choices) {
                 targetChunk.append(new Option(`${chunk.project_name} · ${new Date(chunk.uploaded_at).toLocaleString()} · ${chunk.file_count} files`, JSON.stringify({ chunk_id: chunk.chunk_id, project_id: chunk.project_id })));
             }
+            destinationsShownFor = id;
         } catch { if (active?.id === id) targetChunk.replaceChildren(new Option('Could not load chunks. Reopen the file to retry.', '')); }
     }
     targetChunk.addEventListener('change', () => {
@@ -985,7 +1023,7 @@ if (workspace) {
         const card = chunkCard(deleted);
         updateMembership(card, (card ? membership(card) : files).filter(id => id !== deleted));
         if (deletedChunk === workspace.dataset.latest) workspace.dataset.latestCount = String(Math.max(0, Number(workspace.dataset.latestCount) - 1));
-        chunkDestinations = null; pageVersion++;
+        invalidateDestinations(); pageVersion++;
         if (!leaveEditor(false)) return;
         if (neighbour) {
             await openImage(neighbour, false, true);
@@ -1027,7 +1065,7 @@ if (workspace) {
         enhanceRecordingPreviews(current);
         localizeTimes(current);
         if (window.scrollY !== scroll) window.scrollTo?.(0, scroll);
-        chunkDestinations = null; pageVersion++;
+        invalidateDestinations(); pageVersion++;
         if (message.textContent === arrivalNotice) message.hidden = true;
         return true;
     }
@@ -1057,7 +1095,7 @@ if (workspace) {
         if (JSON.stringify(files) === JSON.stringify(previous) && unavailableChunkFiles === null) return;
         updateMembership(chunkCard(id), files);
         unavailableChunkFiles = files.includes(id) ? null : files;
-        chunkDestinations = null; pageVersion++; updateChunkNavigation();
+        invalidateDestinations(); pageVersion++; updateChunkNavigation();
         if (unavailableChunkFiles === null) return;
         clearTimeout(autosaveTimer); clearTimeout(pollTimer);
         if (dirty) {

@@ -40,6 +40,9 @@ namespace {
         $second = $report->$method($image, $argument);
         $output[$method] = ['cold' => $cold, 'warm' => $GLOBALS['report_read_bytes'], 'same' => $first === $second];
     }
+    $GLOBALS['report_read_bytes'] = 0;
+    $outOfRange = $report->page($image, 1000000);
+    $output['out_of_range'] = ['bytes' => $GLOBALS['report_read_bytes'], 'page' => $outOfRange];
     file_put_contents($argv[1].'.next', "replacement\n");
     rename($argv[1].'.next', $argv[1]);
     $output['replaced'] = $report->agentText($image, 49152);

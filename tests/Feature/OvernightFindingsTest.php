@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Jobs\CorrectUploadComments;
 use App\Jobs\DescribeUploadImage;
 use App\Jobs\DiscardIncompleteUpload;
 use App\Project;
@@ -236,6 +237,47 @@ class OvernightFindingsTest extends TestCase
         $browserNew = UploadImage::factory()->create(['name' => 'hydration-browser-new', 'project_id' => $project->id, 'chunk_id' => $browserDraft->id]);
         $this->app['auth']->forgetGuards();
         $this->flushHeaders()->actingAs($user)->postJson(route('chunks.complete', $browserDraft))->assertOk()->assertJsonCount(102, 'images')->assertJsonPath('images.101.id', $browserNew->uuid);
+    }
+
+    public function test_appending_to_a_draft_hydrates_no_earlier_asset_and_acknowledges_the_new_one(): void
+    {
+        Storage::fake('local');
+        Queue::fake([DescribeUploadImage::class, DiscardIncompleteUpload::class, CorrectUploadComments::class]);
+        // A saved counter keeps the unrelated missing-counter recovery scan out of this measurement.
+        Storage::disk('local')->put('.uploadiny-sequence', '100');
+        $project = Project::factory()->create(['slug' => 'append-hydration']);
+        $draft = UploadChunk::factory()->create(['status' => 'uploading', 'upload_project_id' => $project->id, 'expected_images' => 40]);
+        $earlier = [];
+        foreach (range(1, 30) as $index) {
+            $earlier[] = UploadImage::factory()->create(['name' => 'append-old-'.$index.'.png', 'project_id' => $project->id, 'chunk_id' => $draft->id, 'comments' => str_repeat('long earlier note ', 50)])->id;
+        }
+        $user = User::factory()->create(['email' => 'append-hydration@example.test']);
+        $phone = $user->createToken('phone', UploadinyTokenAbility::phone())->plainTextToken;
+        $retrieved = [];
+        $event = 'eloquent.retrieved: '.UploadImage::class;
+        Event::listen($event, function (UploadImage $image) use (&$retrieved): void {
+            $retrieved[] = $image->id;
+        });
+
+        try {
+            $phoneResponse = $this->withToken($phone)->postJson(route('api.chunks.append', $draft), ['file' => UploadedFile::fake()->image('phone-new.png'), 'comments' => 'Phone note'])
+                ->assertCreated()->assertJsonPath('received_images', 31)->assertJsonPath('image.comments', 'Phone note');
+            $this->app['auth']->forgetGuards();
+            $this->flushHeaders()->actingAs($user);
+            $browserResponse = $this->postJson(route('chunks.append', $draft), ['file' => UploadedFile::fake()->image('browser-new.png'), 'comments' => 'Browser note'])
+                ->assertCreated()->assertJsonPath('received_images', 32)->assertJsonPath('image.comments', 'Browser note');
+        } finally {
+            Event::forget($event);
+        }
+
+        $phoneImage = UploadImage::query()->where('comments', 'Phone note')->sole();
+        $browserImage = UploadImage::query()->where('comments', 'Browser note')->sole();
+        $this->assertSame([], array_intersect($retrieved, $earlier));
+        $this->assertEqualsCanonicalizing([$phoneImage->id, $browserImage->id], $retrieved);
+        $this->assertSame($phoneImage->uuid, $phoneResponse->json('image.id'));
+        $this->assertSame($browserImage->uuid, $browserResponse->json('image.id'));
+        $this->assertSame($phoneImage->agentData(), $phoneResponse->json('image'));
+        $this->assertSame(32, $draft->images()->count());
     }
 
     public function test_start_enqueue_failure_removes_only_its_unpublished_empty_draft(): void

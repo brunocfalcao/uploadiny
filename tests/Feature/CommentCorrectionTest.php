@@ -61,6 +61,41 @@ class CommentCorrectionTest extends TestCase
         }
     }
 
+    public function test_a_correction_longer_than_the_feedback_limit_is_refused_and_one_at_the_limit_is_kept(): void
+    {
+        $limit = UploadImage::FEEDBACK_MAX_CHARACTERS;
+        $original = str_repeat('a', $limit);
+        $atLimit = str_repeat('a', $limit - 1).'b';
+        $tooLong = $original.'.';
+
+        Process::fake(['*' => Process::result(output: json_encode(['text' => $atLimit, 'model' => 'gpt-6-luna'], JSON_THROW_ON_ERROR))]);
+        $this->assertSame($atLimit, app(CommentCorrection::class)->correct($original, null, null));
+
+        Process::fake(['*' => Process::result(output: json_encode(['text' => $tooLong, 'model' => 'gpt-6-luna'], JSON_THROW_ON_ERROR))]);
+        try {
+            app(CommentCorrection::class)->correct($original, null, null);
+            $this->fail('A correction beyond the feedback limit must be refused.');
+        } catch (VisionFailure $error) {
+            $this->assertSame('implausible_correction', $error->category);
+        }
+    }
+
+    public function test_job_keeps_near_limit_feedback_editable_when_the_correction_would_exceed_the_limit(): void
+    {
+        $original = str_repeat('a', UploadImage::FEEDBACK_MAX_CHARACTERS);
+        $image = UploadImage::factory()->create(['comments' => $original, 'feedback_revision' => 3]);
+
+        Process::fake(['*' => Process::result(output: json_encode(['text' => $original.'.', 'model' => 'gpt-6-luna'], JSON_THROW_ON_ERROR))]);
+        (new CorrectUploadComments($image->id, $original, 3))->handle(app(CommentCorrection::class));
+        $this->assertSame([$original, 3], [$image->fresh()->comments, $image->fresh()->feedback_revision]);
+
+        $atLimit = str_repeat('a', UploadImage::FEEDBACK_MAX_CHARACTERS - 1).'b';
+        Process::fake(['*' => Process::result(output: json_encode(['text' => $atLimit, 'model' => 'gpt-6-luna'], JSON_THROW_ON_ERROR))]);
+        (new CorrectUploadComments($image->id, $original, 3))->handle(app(CommentCorrection::class));
+        $this->assertSame([$atLimit, 4], [$image->fresh()->comments, $image->fresh()->feedback_revision]);
+        $this->assertSame(UploadImage::FEEDBACK_MAX_CHARACTERS, mb_strlen($image->fresh()->comments));
+    }
+
     public function test_bridge_refusal_fails_closed(): void
     {
         Process::fake(['*' => Process::result(output: 'PRIVATE gateway detail', exitCode: 1)]);

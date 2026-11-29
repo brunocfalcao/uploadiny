@@ -45,16 +45,17 @@ export function createCalloutEditor(api) {
         api.replace(next, true);
     });
     text.addEventListener('blur', finishText);
-    function position(element, box) {
+    function position(element, box, shown) {
         Object.assign(element.style, { left: `${box.x * 100}%`, top: `${box.y * 100}%`, width: `${box.width * 100}%`, height: `${box.height * 100}%` });
+        element.style.setProperty('--box-w', `${box.width * shown.width}px`); element.style.setProperty('--box-h', `${box.height * shown.height}px`);
     }
     function render() {
         const stroke = current();
         overlay.hidden = !stroke || stroke.tool !== 'callout' || !api.editable();
         if (overlay.hidden) return;
         overlay.style.setProperty('--callout-color', stroke.color);
-        position(target, calloutBox(stroke)); position(note, calloutBox(stroke, 'note'));
-        const displayWidth = canvas.getBoundingClientRect().width;
+        const shown = canvas.getBoundingClientRect(); const displayWidth = shown.width;
+        position(target, calloutBox(stroke), shown); position(note, calloutBox(stroke, 'note'), shown);
         text.style.fontSize = `${displayWidth * .022}px`; text.style.padding = `${displayWidth * .015}px`;
         if (document.activeElement !== text) text.value = stroke.text || '';
     }

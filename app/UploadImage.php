@@ -52,6 +52,9 @@ class UploadImage extends Model
     /** Stored MIME type of every accepted iPhone App Privacy Report, whatever the upload sniffed. */
     public const PRIVACY_REPORT_MIME_TYPE = 'application/x-ndjson';
 
+    /** Longest written feedback (characters) accepted on upload or from the browser editor; automatic corrections obey it too. */
+    public const FEEDBACK_MAX_CHARACTERS = 50000;
+
     public function isVideo(): bool
     {
         return str_starts_with($this->mime_type, 'video/');

@@ -82,11 +82,11 @@ class ChunkController extends Controller
     {
         abort_unless($chunk->status === 'uploading' && $chunk->upload_project_id, 409);
         $project = Project::findOrFail($chunk->upload_project_id);
-        $stored = $storage->store($project, [$request->file('file')], $chunk, [$request->validated('comments') ?? ''], $request->routeIs('api.chunks.append'));
+        $stored = $storage->append($project, $chunk, $request->file('file'), $request->validated('comments') ?? '', $request->routeIs('api.chunks.append'));
 
         return response()->json([
-            'received_images' => $stored->images->count(),
-            'image' => $stored->images->sortBy('id')->last()->agentData(),
+            'received_images' => $stored['received'],
+            'image' => $stored['image']->agentData(),
         ], 201);
     }
 

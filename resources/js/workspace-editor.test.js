@@ -29,10 +29,10 @@ function workspace(t, search = '', storage = memoryStorage(), extraConfig = {}) 
     const updateLocation = url => { const parsed = new URL(url, 'https://workspace.test'); where.search = parsed.search; where.hash = parsed.hash; };
     const history = { pushState(_s, _t, url) { urlCalls.push(['push', url]); updateLocation(url); }, replaceState(_s, _t, url) { urlCalls.push(['replace', url]); updateLocation(url); } };
     const remote = { chunk: { id: 'chunk-one', completed_at: 't1', file_count: 3 }, files: ['one', 'two', 'three'], fileRequests: 0, imageResponse: null, descriptionResponse: null, missingImages: extraConfig.missing_images ?? [], imageErrors: extraConfig.image_errors ?? [], holdImage: Boolean(extraConfig.hold_image), page: null, chunkResponse: null, pageResponse: null, chunkRequests: 0, pageRequests: 0 };
-    let releaseHeldImage = null;
+    let releaseHeldImage = null; let releaseDecode = null; let releaseStart = null; let failStart = null;
     class Element {
         constructor(id = '', tagName = 'div') {
-            Object.assign(this, { id, tagName, value: '', textContent: '', children: [], listeners: {}, dataset: {}, style: { setProperty() {} }, classList: { toggle() {}, add() {}, remove() {} }, parentElement: {}, disabled: false, hidden: false, open: false, clientWidth: 800, clientHeight: 600 });
+            Object.assign(this, { id, tagName, value: '', textContent: '', children: [], listeners: {}, dataset: {}, style: { setProperty(name, value) { this[name] = value; } }, classList: { toggle() {}, add() {}, remove() {} }, parentElement: {}, disabled: false, hidden: false, open: false, clientWidth: 800, clientHeight: 600 });
         }
         addEventListener(type, listener) { (this.listeners[type] ??= []).push(listener); }
         emit(type, properties = {}) {
@@ -89,8 +89,8 @@ function workspace(t, search = '', storage = memoryStorage(), extraConfig = {}) 
         window: { innerWidth: 1200, addEventListener(type, listener) { if (type === 'popstate') popstate.push(listener); } },
         history, URLSearchParams, AbortController,
         ResizeObserver: class { observe() {} }, Event: class { constructor(type) { this.type = type; } },
-        Image: class { naturalWidth = 640; naturalHeight = 480; set src(value) { this.onload(); } },
-        Option: class {}, FormData: class { append() {} }, structuredClone,
+        Image: class { naturalWidth = 640; naturalHeight = 480; set src(value) { if (remote.holdDecode) releaseDecode = () => { remote.holdDecode = false; this.onload(); }; else this.onload(); } },
+        Option: class { constructor(text, value) { this.text = text; this.value = value; } }, FormData: class { append() {} }, structuredClone,
         XMLHttpRequest: class extends Element {
             constructor() { super(); delete this.open; this.upload = new Element(); this.status = 201; this.responseText = '{}'; }
             open(method, url) { this.url = url; }
@@ -124,9 +124,26 @@ function workspace(t, search = '', storage = memoryStorage(), extraConfig = {}) 
                 return { ok: true, text: async () => '<html></html>' };
             }
             if (url === '/chunks/draft-1/complete') { remote.completions = (remote.completions ?? 0) + 1; if (remote.completeResponse) return remote.completeResponse(); return { ok: true, json: async () => ({ id: 'chunk-one' }) }; }
+            if (url.startsWith('/chunks/') && options.method === 'DELETE') (remote.chunkDeletes ??= []).push(url);
+            if (url === '/chunks/draft-late' && options.method === 'DELETE') return { ok: true, status: 200, json: async () => ({}) };
             if (url === '/chunks/draft-1' && options.method === 'DELETE') { remote.cancelled = (remote.cancelled ?? 0) + 1; return { ok: !remote.completions, status: remote.completions ? 409 : 200, json: async () => ({}) }; }
-            if (url === '/projects/1/chunks/start') { starts.push(JSON.parse(options.body)); return { ok: true, status: 201, json: async () => ({ id: 'draft-1' }) }; }
-            if (url === '/chunks') return { ok: true, json: async () => ({ destinations: [] }) };
+            if (url === '/projects/1/chunks/start') {
+                starts.push(JSON.parse(options.body));
+                if (remote.holdStart) {
+                    remote.holdStart = false;
+                    return new Promise((resolve, reject) => {
+                        // The server has already created the draft; an aborted request never receives its id.
+                        options.signal?.addEventListener('abort', () => reject(new Error('The request was aborted.')), { once: true });
+                        releaseStart = (id = 'draft-late') => resolve({ ok: true, status: 201, json: async () => ({ id }) }); failStart = () => reject(new Error('Connection lost'));
+                    });
+                }
+                return { ok: true, status: 201, json: async () => ({ id: 'draft-1' }) };
+            }
+            if (url === '/chunks') {
+                remote.destinationRequests = (remote.destinationRequests ?? 0) + 1;
+                if (remote.destinationResponse) return remote.destinationResponse();
+                return { ok: true, json: async () => ({ destinations: remote.destinations ?? [] }) };
+            }
             if (url.includes('/report?page=')) {
                 (remote.reportRequests ??= []).push(url);
                 return remote.reportResponse(url);
@@ -171,6 +188,11 @@ function workspace(t, search = '', storage = memoryStorage(), extraConfig = {}) 
         node, assets, writes, starts, storage, deletions, duplicates, document, tool, selectTool, remote, timers, card, Element,
         get reloads() { return reloads; },
         releaseImage() { releaseHeldImage?.(); releaseHeldImage = null; },
+        async expandTransfer(open = true) { const details = node('file-actions'); details.open = open; details.emit('toggle'); await tick(); await tick(); },
+        transferChoices() { return node('target-chunk').children.map(option => option.text); },
+        releaseStart(id) { releaseStart?.(id); releaseStart = null; },
+        loseStart() { failStart?.(); failStart = null; },
+        releasePreview() { releaseDecode?.(); releaseDecode = null; },
         async poll() { await intervals[0](); await tick(); },
         arrive(id = 'chunk-two', count = 1) {
             const fresh = new Element(); fresh.dataset = { chunkImages: JSON.stringify(['two']), openImage: 'two', chunk: id };
@@ -344,6 +366,102 @@ test('deleting every file in a chunk returns to the gallery in place', async t =
     assert.equal(ui.reloads, 0);
 });
 
+test('the callout editor tells the stylesheet each box size so handle regions stay clear of each other', async t => {
+    const ui = workspace(t); await ui.open(); ui.annotate('Sized');
+    const [target, note] = ui.node('callout-overlay').children;
+    assert.ok(Math.abs(Number.parseFloat(target.style['--box-w']) - 128) < 1e-6);
+    assert.ok(Math.abs(Number.parseFloat(target.style['--box-h']) - 28.8) < 1e-6);
+    assert.ok(Number.parseFloat(note.style['--box-w']) > 0 && Number.parseFloat(note.style['--box-h']) > 0);
+    const east = target.children[3];
+    east.emit('pointerdown', { button: 0, clientX: 320, clientY: 240, pointerId: 9 });
+    ui.node('callout-overlay').emit('pointermove', { clientX: 384, clientY: 240, pointerId: 9 });
+    assert.ok(Math.abs(Number.parseFloat(target.style['--box-w']) - 192) < 1e-6);
+    ui.node('callout-overlay').emit('pointerup', { pointerId: 9 });
+    assert.ok(Math.abs(Number.parseFloat(target.style['--box-w']) - 192) < 1e-6);
+});
+
+const destinationConfig = { project: { id: 1, name: 'Alpha' } };
+const destinationData = [
+    { chunk_id: 'chunk-one', project_id: 1, project_name: 'Alpha', uploaded_at: '2026-10-08T12:34:00Z', file_count: 3 },
+    { chunk_id: 'chunk-two', project_id: 2, project_name: 'Beta', uploaded_at: '2026-10-09T08:00:00Z', file_count: 2 },
+];
+const betaChoice = `Beta · ${new Date('2026-10-09T08:00:00Z').toLocaleString()} · 2 files`;
+
+test('opened transfer controls list the other chunks, new chunk first, and report a failed load', async t => {
+    const ui = workspace(t, '', memoryStorage(), destinationConfig); ui.remote.destinations = destinationData;
+    await ui.open(); await ui.expandTransfer();
+    assert.deepEqual(ui.transferChoices(), ['Choose an upload chunk…', 'New upload chunk in Alpha', betaChoice]);
+    const failing = workspace(t, '', memoryStorage(), destinationConfig);
+    failing.remote.destinationResponse = async () => { throw new Error('Connection lost'); };
+    await failing.open(); await failing.expandTransfer();
+    assert.deepEqual(failing.transferChoices(), ['Could not load chunks. Reopen the file to retry.']);
+    assert.equal(failing.node('copy-to-chunk').disabled, true);
+    assert.equal(failing.node('move-to-chunk').disabled, true);
+});
+
+test('transfer destinations load once the owner opens the transfer controls, without the current chunk', async t => {
+    const ui = workspace(t, '', memoryStorage(), destinationConfig); ui.remote.destinations = destinationData;
+    await ui.open();
+    assert.equal(ui.remote.destinationRequests ?? 0, 0);
+    assert.equal(ui.node('copy-to-chunk').disabled, true);
+    assert.equal(ui.node('move-to-chunk').disabled, true);
+    await ui.expandTransfer();
+    assert.equal(ui.remote.destinationRequests, 1);
+    assert.deepEqual(ui.transferChoices(), ['Choose an upload chunk…', 'New upload chunk in Alpha', betaChoice]);
+    assert.equal(ui.node('copy-to-chunk').disabled, true);
+    const target = ui.node('target-chunk');
+    target.value = JSON.stringify({ chunk_id: 'chunk-two', project_id: 2 }); target.emit('change');
+    assert.equal(ui.node('copy-to-chunk').disabled, false);
+    assert.equal(ui.node('move-to-chunk').disabled, false);
+});
+
+test('transfer destinations stay unrequested while the controls stay closed, across file switches', async t => {
+    const ui = workspace(t, '', memoryStorage(), destinationConfig); ui.remote.destinations = destinationData;
+    await ui.open();
+    ui.node('next-file').click(); await ui.settle(); ui.node('next-file').click(); await ui.settle();
+    assert.equal(ui.node('editor-name').textContent, 'three');
+    assert.equal(ui.remote.destinationRequests ?? 0, 0);
+    await ui.expandTransfer();
+    assert.equal(ui.remote.destinationRequests, 1);
+    assert.deepEqual(ui.transferChoices(), ['Choose an upload chunk…', 'New upload chunk in Alpha', betaChoice]);
+});
+
+test('open transfer controls reuse one destination request for every file switch', async t => {
+    const ui = workspace(t, '', memoryStorage(), destinationConfig); ui.remote.destinations = destinationData;
+    await ui.open(); await ui.expandTransfer();
+    ui.node('next-file').click(); await ui.settle(); await ui.settle();
+    assert.equal(ui.node('editor-name').textContent, 'two');
+    assert.equal(ui.remote.destinationRequests, 1);
+    assert.deepEqual(ui.transferChoices(), ['Choose an upload chunk…', 'New upload chunk in Alpha', betaChoice]);
+    await ui.expandTransfer(false); await ui.expandTransfer();
+    assert.equal(ui.remote.destinationRequests, 1);
+});
+
+test('a copy made while the transfer controls are closed refreshes the destinations when they are opened', async t => {
+    const ui = workspace(t, '', memoryStorage(), destinationConfig); ui.remote.destinations = destinationData;
+    await ui.open(); await ui.expandTransfer();
+    await ui.expandTransfer(false);
+    ui.node('duplicate-image').click(); await ui.settle(); await ui.settle(); await ui.settle();
+    assert.equal(ui.node('editor-name').textContent, 'copy');
+    assert.equal(ui.remote.destinationRequests, 1);
+    ui.remote.destinations = [destinationData[1]];
+    await ui.expandTransfer();
+    assert.equal(ui.remote.destinationRequests, 2);
+    assert.deepEqual(ui.transferChoices(), ['Choose an upload chunk…', 'New upload chunk in Alpha', betaChoice]);
+});
+
+test('a failed destination request says so and opening the transfer controls again retries it', async t => {
+    const ui = workspace(t, '', memoryStorage(), destinationConfig); ui.remote.destinations = destinationData;
+    ui.remote.destinationResponse = async () => { throw new Error('Connection lost'); };
+    await ui.open(); await ui.expandTransfer();
+    assert.deepEqual(ui.transferChoices(), ['Could not load chunks. Reopen the file to retry.']);
+    assert.equal(ui.node('copy-to-chunk').disabled, true);
+    ui.remote.destinationResponse = null;
+    await ui.expandTransfer(false); await ui.expandTransfer();
+    assert.equal(ui.remote.destinationRequests, 2);
+    assert.deepEqual(ui.transferChoices(), ['Choose an upload chunk…', 'New upload chunk in Alpha', betaChoice]);
+});
+
 test('Select tool picks a mark, Delete removes it through autosave and Undo restores it', async t => {
     const ui = workspace(t); await ui.open(); ui.annotate('Remove me'); await ui.autosave();
     assert.equal(ui.assets.one.annotations.length, 1);
@@ -369,6 +487,59 @@ test('Select tool picks a mark, Delete removes it through autosave and Undo rest
     assert.equal(ui.node('delete-mark').disabled, true);
     ui.key('z', ui.document, { shiftKey: true }); await ui.autosave();
     assert.deepEqual(ui.assets.one.annotations, []);
+});
+
+test('Add annotation after selecting a mark leaves that mark alone: Delete has nothing selected', async t => {
+    const ui = workspace(t); await ui.open(); ui.annotate('Old mark'); await ui.autosave();
+    ui.selectTool.click();
+    ui.node('annotation-canvas').emit('pointerdown', { button: 0, clientX: 320, clientY: 240, pointerId: 2 });
+    assert.equal(ui.node('delete-mark').disabled, false);
+    ui.node('add-callout').click();
+    const field = ui.node('callout-overlay').children[1].children[1];
+    field.value = 'New note'; field.emit('input');
+    assert.equal(ui.node('delete-mark').disabled, true);
+    ui.node('delete-mark').click();
+    assert.equal(ui.key('Delete', ui.document, { metaKey: false }).defaultPrevented, false);
+    await ui.autosave();
+    assert.deepEqual(ui.assets.one.annotations.map(note => note.text), ['Old mark', 'New note']);
+});
+
+test('Select next annotation after selecting a mark leaves that mark alone: Delete has nothing selected', async t => {
+    const ui = workspace(t); await ui.open(); ui.annotate('First');
+    ui.node('add-callout').click();
+    const second = ui.node('callout-overlay').children[1].children[1]; second.value = 'Second'; second.emit('input'); await ui.autosave();
+    ui.selectTool.click();
+    ui.node('annotation-canvas').emit('pointerdown', { button: 0, clientX: 320, clientY: 240, pointerId: 2 });
+    assert.equal(ui.node('delete-mark').disabled, false);
+    ui.node('select-callout').click();
+    assert.equal(ui.node('delete-mark').disabled, true);
+    ui.node('delete-mark').click();
+    assert.equal(ui.key('Backspace', ui.document, { metaKey: false }).defaultPrevented, false);
+    await ui.autosave();
+    assert.deepEqual(ui.assets.one.annotations.map(note => note.text), ['First', 'Second']);
+});
+
+test('Escape right after choosing a note takes its ordinary action instead of clearing a hidden mark selection', async t => {
+    const ui = workspace(t); await ui.open(); ui.annotate('Old mark'); await ui.autosave();
+    ui.selectTool.click();
+    ui.node('annotation-canvas').emit('pointerdown', { button: 0, clientX: 320, clientY: 240, pointerId: 2 });
+    ui.node('add-callout').click();
+    ui.node('annotation-canvas').focus();
+    assert.equal(ui.key('Escape', ui.document, { metaKey: false }).defaultPrevented, true);
+    await ui.settle(); await ui.settle();
+    assert.equal(ui.node('editor').hidden, true);
+});
+
+test('picking a mark with the Select tool hides a note chosen earlier, so Delete and the overlay agree', async t => {
+    const ui = workspace(t); await ui.open(); ui.annotate('Old mark'); await ui.autosave();
+    ui.selectTool.click();
+    ui.node('add-callout').click();
+    assert.equal(ui.node('callout-overlay').hidden, false);
+    ui.node('annotation-canvas').emit('pointerdown', { button: 0, clientX: 320, clientY: 240, pointerId: 2 });
+    assert.equal(ui.node('delete-mark').disabled, false);
+    assert.equal(ui.node('callout-overlay').hidden, true);
+    ui.node('delete-mark').click(); await ui.autosave();
+    assert.equal(ui.assets.one.annotations.length, 1);
 });
 
 test('Delete and Backspace leave marks alone while typing in feedback or a note', async t => {
@@ -932,6 +1103,141 @@ test('a stale initial network error cannot close a newer image opened after Back
     assert.equal(ui.node('editor').hidden, false);
 });
 
+test('Back while the next file is still loading leaves the editor and the late response cannot reopen it', async t => {
+    const ui = workspace(t); await ui.open();
+    ui.remote.holdImage = true;
+    ui.node('next-file').click(); await ui.settle();
+    await ui.pop('');
+    ui.releaseImage(); await ui.settle(); await ui.settle();
+    assert.equal(ui.where.search, '');
+    assert.equal(ui.node('editor').hidden, true);
+    assert.equal(ui.node('gallery').hidden, false);
+    assert.equal(ui.node('editor-name').textContent, 'one');
+    assert.equal(ui.node('image-comments').disabled, false);
+    assert.equal(ui.node('workspace-message').hidden, true);
+});
+
+test('Back while the next file is still loading is not undone by a late 404 or network error', async t => {
+    for (const failure of [{ missing_images: ['two'] }, { image_errors: ['two'] }]) {
+        const ui = workspace(t, '', memoryStorage(), failure); await ui.open();
+        ui.remote.holdImage = true;
+        ui.node('next-file').click(); await ui.settle();
+        await ui.pop('');
+        ui.releaseImage(); await ui.settle(); await ui.settle();
+        assert.equal(ui.where.search, '');
+        assert.equal(ui.node('editor').hidden, true);
+        assert.equal(ui.node('gallery').hidden, false);
+        assert.equal(ui.node('workspace-message').hidden, true);
+    }
+});
+
+test('Back while the next file is decoding leaves the editor instead of finishing the load', async t => {
+    const ui = workspace(t); await ui.open();
+    ui.remote.holdDecode = true;
+    ui.node('next-file').click(); await ui.settle();
+    assert.equal(ui.node('editor-name').textContent, 'two');
+    await ui.pop('');
+    ui.releasePreview(); await ui.settle();
+    assert.equal(ui.where.search, '');
+    assert.equal(ui.node('editor').hidden, true);
+    assert.equal(ui.node('gallery').hidden, false);
+});
+
+test('History to the file already on screen cancels a different file still loading', async t => {
+    const ui = workspace(t); await ui.open();
+    ui.remote.holdImage = true;
+    ui.node('next-file').click(); await ui.settle();
+    await ui.pop('?image=one');
+    ui.releaseImage(); await ui.settle(); await ui.settle();
+    assert.equal(ui.where.search, '?image=one');
+    assert.equal(ui.node('editor-name').textContent, 'one');
+    assert.equal(ui.node('save-feedback').disabled, false);
+    assert.equal(ui.node('image-comments').disabled, false);
+    ui.node('next-file').click(); await ui.settle();
+    assert.equal(ui.node('editor-name').textContent, 'two');
+});
+
+test('History back to the file on screen keeps refreshing its pending description', async t => {
+    const ui = workspace(t);
+    let status = 'pending';
+    ui.remote.imageResponse = id => ({ ok: true, json: async () => ({ ...structuredClone(ui.assets[id]), description_status: status, description: status === 'ready' ? 'Settings page' : null }) });
+    await ui.open();
+    assert.equal(ui.node('vision-status').textContent, 'Generating');
+    ui.remote.holdImage = true;
+    ui.node('next-file').click(); await ui.settle();
+    await ui.pop('?image=one');
+    ui.releaseImage(); await ui.settle(); await ui.settle();
+    status = 'ready';
+    const pending = [...ui.timers.values()]; ui.timers.clear();
+    for (const callback of pending) callback();
+    await ui.settle(); await ui.settle();
+    assert.equal(ui.node('editor-name').textContent, 'one');
+    assert.equal(ui.node('vision-status').textContent, 'Ready');
+    assert.equal(ui.node('vision-description').textContent, 'Settings page');
+});
+
+test('History to another file of the chunk while one is loading opens the file history asked for', async t => {
+    const ui = workspace(t); await ui.open();
+    ui.remote.holdImage = true;
+    ui.node('next-file').click(); await ui.settle();
+    ui.remote.holdImage = false;
+    await ui.pop('?image=three');
+    assert.equal(ui.node('editor-name').textContent, 'three');
+    ui.releaseImage(); await ui.settle(); await ui.settle();
+    assert.equal(ui.where.search, '?image=three');
+    assert.equal(ui.node('editor-name').textContent, 'three');
+});
+
+test('History to another file while the current one is still decoding opens the file history asked for', async t => {
+    const ui = workspace(t); await ui.open();
+    ui.remote.holdDecode = true;
+    ui.node('next-file').click(); await ui.settle();
+    assert.equal(ui.node('editor-name').textContent, 'two');
+    await ui.pop('?image=three');
+    ui.releasePreview(); await ui.settle(); await ui.settle();
+    assert.equal(ui.node('editor-name').textContent, 'three');
+    assert.equal(ui.where.search, '?image=three');
+    assert.equal(ui.node('annotation-canvas').hidden, false);
+});
+
+test('History to the file that is decoding keeps it and finishes the load', async t => {
+    const ui = workspace(t); await ui.open();
+    ui.remote.holdDecode = true;
+    ui.node('next-file').click(); await ui.settle();
+    await ui.pop('?image=two');
+    ui.releasePreview(); await ui.settle();
+    assert.equal(ui.node('editor-name').textContent, 'two');
+    assert.equal(ui.node('annotation-canvas').hidden, false);
+    assert.equal(ui.where.search, '?image=two');
+});
+
+test('Back during a file load still saves first and keeps the editor when the save fails', async t => {
+    const ui = workspace(t); await ui.open();
+    ui.remote.holdImage = true;
+    ui.node('next-file').click(); await ui.settle();
+    ui.respondWith(async () => false);
+    ui.type(ui.node('image-comments'), 'Keep this.');
+    await ui.pop('');
+    ui.releaseImage(); await ui.settle(); await ui.settle();
+    assert.equal(ui.node('editor').hidden, false);
+    assert.equal(ui.where.search, '?image=one');
+    assert.equal(ui.node('editor-name').textContent, 'one');
+    assert.equal(ui.node('image-comments').value, 'Keep this.');
+    assert.equal(ui.assets.one.comments, '');
+});
+
+test('Back during a file load saves feedback typed meanwhile, then leaves the editor', async t => {
+    const ui = workspace(t); await ui.open();
+    ui.remote.holdImage = true;
+    ui.node('next-file').click(); await ui.settle();
+    ui.type(ui.node('image-comments'), 'Keep this.');
+    await ui.pop('');
+    ui.releaseImage(); await ui.settle(); await ui.settle();
+    assert.equal(ui.assets.one.comments, 'Keep this.');
+    assert.equal(ui.node('editor').hidden, true);
+    assert.equal(ui.where.search, '');
+});
+
 test('Back (popstate without an image) saves pending feedback, then closes the editor', async t => {
     const ui = workspace(t); await ui.open();
     ui.type(ui.node('image-comments'), 'Keep this.');
@@ -1306,6 +1612,50 @@ test('cancelling a stalled file upload removes its draft and restores navigation
     assert.equal(ui.node('upload-progress').hidden, true);
     await ui.open();
     assert.equal(ui.node('editor-name').textContent, 'one');
+});
+
+test('cancelling while the draft is being created restores the page at once and discards the draft that arrives late', async t => {
+    const ui = workspace(t); ui.remote.holdStart = true; await ui.uploadFiles();
+    assert.equal(ui.starts.length, 1);
+    ui.node('cancel-upload').click(); await ui.settle(); await ui.settle();
+    assert.equal(ui.node('upload-progress').hidden, true);
+    assert.match(ui.node('workspace-message').textContent, /Upload cancelled\. Incomplete groups are not published\./);
+    assert.equal(ui.remote.chunkDeletes, undefined);
+    ui.releaseStart('draft-late'); await ui.settle(); await ui.settle(); await ui.settle();
+    assert.deepEqual(ui.remote.chunkDeletes, ['/chunks/draft-late']);
+    assert.equal(ui.remote.xhr, undefined);
+    assert.equal(ui.remote.completions, undefined);
+    assert.equal(ui.reloads, 0);
+    await ui.open();
+    assert.equal(ui.node('editor-name').textContent, 'one');
+});
+
+test('a draft whose start response never arrives stays with the one-day cleanup and nothing is deleted', async t => {
+    const ui = workspace(t); ui.remote.holdStart = true; await ui.uploadFiles();
+    ui.node('cancel-upload').click(); await ui.settle(); await ui.settle();
+    ui.loseStart(); await ui.settle(); await ui.settle(); await ui.settle();
+    assert.equal(ui.remote.chunkDeletes, undefined);
+    assert.equal(ui.node('upload-progress').hidden, true);
+    assert.equal(ui.reloads, 0);
+});
+
+test('a new upload can start while a cancelled start is still pending and the late draft is the only one discarded', async t => {
+    const ui = workspace(t); ui.remote.holdStart = true; await ui.uploadFiles();
+    ui.node('cancel-upload').click(); await ui.settle(); await ui.settle();
+    await ui.uploadFiles();
+    assert.equal(ui.remote.completions, 1);
+    assert.equal(ui.reloads, 1);
+    ui.releaseStart('draft-late'); await ui.settle(); await ui.settle(); await ui.settle();
+    assert.deepEqual(ui.remote.chunkDeletes, ['/chunks/draft-late']);
+    assert.equal(ui.remote.cancelled, undefined);
+});
+
+test('an upload that is not cancelled during the draft start never deletes anything', async t => {
+    const ui = workspace(t); ui.remote.holdStart = true; await ui.uploadFiles();
+    ui.releaseStart('draft-1'); await ui.settle(); await ui.settle(); await ui.settle(); await ui.settle();
+    assert.equal(ui.remote.completions, 1);
+    assert.equal(ui.remote.chunkDeletes, undefined);
+    assert.equal(ui.reloads, 1);
 });
 
 test('a file timeout cancels the unpublished draft and allows a retry', async t => {

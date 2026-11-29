@@ -395,7 +395,7 @@ progress { accent-color: var(--accent); flex: 1; }
 .button { padding: .625rem 1.25rem; font-size: .88rem; }
 
 .canvas-frame { position: relative; flex-shrink: 0; }
-.callout-overlay { position: absolute; inset: 0; pointer-events: none; }
+.callout-overlay { --hit: 40px; position: absolute; inset: 0; pointer-events: none; }
 .callout-target, .callout-note { position: absolute; pointer-events: auto; border: 1px dashed #3455db; }
 .callout-target { cursor: move; }
 .callout-note { background: #fff; border: 1px solid var(--callout-color); }
@@ -405,7 +405,17 @@ progress { accent-color: var(--accent); flex: 1; }
 .callout-grip::before, .callout-handle::before { content: ""; position: absolute; pointer-events: auto; }
 .callout-grip::before { inset: -8px; }
 .callout-handle { position: absolute; width: 12px; height: 12px; padding: 0; background: #fff; border: 2px solid #3455db; border-radius: 3px; z-index: 3; touch-action: none; }
-.callout-handle::before { inset: -10px; }
+/* The 12px handle (2px border, so an 8px padding box centred on its box corner or edge middle) keeps its look. Its invisible
+   hit region reaches --hit (40px desktop, 44px touch) outward from that centre, so the eight regions sit outside the box,
+   never overlap each other or the move area, and edge regions stop at the box length (--box-w/--box-h, set by the editor). */
+.handle-nw::before { inset: calc(4px - var(--hit)) 4px 4px calc(4px - var(--hit)); }
+.handle-ne::before { inset: calc(4px - var(--hit)) calc(4px - var(--hit)) 4px 4px; }
+.handle-se::before { inset: 4px calc(4px - var(--hit)) calc(4px - var(--hit)) 4px; }
+.handle-sw::before { inset: 4px 4px calc(4px - var(--hit)) calc(4px - var(--hit)); }
+.handle-n::before { inset: calc(4px - var(--hit)) calc(4px - min(var(--hit) / 2, var(--box-w, 160px) / 2)) 4px; }
+.handle-s::before { inset: 4px calc(4px - min(var(--hit) / 2, var(--box-w, 160px) / 2)) calc(4px - var(--hit)); }
+.handle-w::before { inset: calc(4px - min(var(--hit) / 2, var(--box-h, 160px) / 2)) 4px calc(4px - min(var(--hit) / 2, var(--box-h, 160px) / 2)) calc(4px - var(--hit)); }
+.handle-e::before { inset: calc(4px - min(var(--hit) / 2, var(--box-h, 160px) / 2)) calc(4px - var(--hit)) calc(4px - min(var(--hit) / 2, var(--box-h, 160px) / 2)) 4px; }
 .handle-nw { left: -6px; top: -6px; cursor: nwse-resize; }
 .handle-n { left: calc(50% - 6px); top: -6px; cursor: ns-resize; }
 .handle-ne { right: -6px; top: -6px; cursor: nesw-resize; }
@@ -808,7 +818,7 @@ details.vision-section .vision-caption { display: none; }
 @media (pointer: coarse) {
     .button, .text-button, .tool, .sidebar-add, .canonical-chip, .stroke-control input, .color-hex, .project-link, .qr-select-option { min-width: 44px; min-height: 44px; }
     .callout-grip::before { inset: -10px; }
-    .callout-handle::before { inset: -16px; }
+    .callout-overlay { --hit: 44px; }
     .color-gradient { min-height: 44px; height: 44px; }
     .custom-color { width: 44px; height: 44px; }
 }

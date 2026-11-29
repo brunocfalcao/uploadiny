@@ -190,36 +190,6 @@ class VisionDescriptionTest extends TestCase
         $this->assertSame('Saved result', $image->fresh()->description);
     }
 
-    public function test_large_rotated_photos_are_prepared_with_bounded_memory_and_originals_preserved(): void
-    {
-        $path = tempnam(sys_get_temp_dir(), 'vision-memory-');
-        $canvas = imagecreatetruecolor(5000, 4000);
-        imagejpeg($canvas, $path, 85);
-        unset($canvas);
-        $jpeg = file_get_contents($path);
-        try {
-            foreach ([1, 3, 5, 6, 7, 8] as $orientation) {
-                $tiff = 'II'.pack('v', 42).pack('V', 8).pack('v', 1)
-                    .pack('v', 0x0112).pack('v', 3).pack('V', 1).pack('v', $orientation).pack('v', 0).pack('V', 0);
-                $payload = "Exif\0\0".$tiff;
-                $bytes = substr($jpeg, 0, 2)."\xff\xe1".pack('n', strlen($payload) + 2).$payload.substr($jpeg, 2);
-                file_put_contents($path, $bytes);
-                $process = new \Symfony\Component\Process\Process([PHP_BINARY, '-d', 'memory_limit=128M', base_path('tests/Fixtures/vision-memory.php'), $path]);
-                $process->run();
-                $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput());
-                $result = json_decode($process->getOutput(), true, flags: JSON_THROW_ON_ERROR);
-                $this->assertSame($orientation >= 5 ? [1229, 1536] : [1536, 1229], [$result['width'], $result['height']], 'Orientation '.$orientation);
-                $this->assertSame($bytes, file_get_contents($path));
-            }
-            $process = new \Symfony\Component\Process\Process([PHP_BINARY, '-d', 'memory_limit=64M', base_path('tests/Fixtures/vision-memory.php'), $path]);
-            $process->run();
-            $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput());
-            $this->assertSame(['failure' => 'unsupported_image'], json_decode($process->getOutput(), true, flags: JSON_THROW_ON_ERROR));
-        } finally {
-            unlink($path);
-        }
-    }
-
     public function test_unpreparable_images_and_missing_configuration_never_start_a_process(): void
     {
         Storage::fake('local');

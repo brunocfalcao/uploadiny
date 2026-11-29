@@ -70,16 +70,12 @@ class CreateUploadinyAccount extends Command
 
                     return self::FAILURE;
                 }
-                $createdFile = true;
-                if (! Storage::disk('local')->put('initial-login.txt', "Email: {$email}\nPassword: {$password}\n")) {
-                    Storage::disk('local')->delete('initial-login.txt');
+                if (! $this->storeInitialCredentials("Email: {$email}\nPassword: {$password}\n")) {
                     $this->error('Credentials could not be saved.');
 
                     return self::FAILURE;
                 }
-                if (! chmod($path, 0600)) {
-                    throw new \RuntimeException('Initial credentials could not be secured.');
-                }
+                $createdFile = true;
             }
             User::create(['name' => 'Bruno', 'email' => $email, 'password' => $password]);
         } catch (Throwable $error) {
@@ -91,5 +87,33 @@ class CreateUploadinyAccount extends Command
         $this->info('Personal account created. Initial credentials are stored privately when --generate is used.');
 
         return self::SUCCESS;
+    }
+
+    /**
+     * Write the credentials to a private temporary file, then publish it, so the
+     * password is never readable by others and an interruption leaves no
+     * credentials file behind. Mirrors AgentTokenStorage's atomic write.
+     */
+    private function storeInitialCredentials(string $contents): bool
+    {
+        $disk = Storage::disk('local');
+        $temporaryPath = 'initial-login.txt.next';
+        $originalUmask = umask(0077);
+        try {
+            if (! $disk->put($temporaryPath, $contents)) {
+                return false;
+            }
+            if (! chmod($disk->path($temporaryPath), 0600)) {
+                throw new \RuntimeException('Initial credentials could not be secured.');
+            }
+
+            return $disk->move($temporaryPath, 'initial-login.txt');
+        } finally {
+            try {
+                $disk->delete($temporaryPath);
+            } finally {
+                umask($originalUmask);
+            }
+        }
     }
 }

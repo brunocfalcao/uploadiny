@@ -164,12 +164,18 @@ class OvernightRecoveryTest extends TestCase
         Storage::fake('local');
         $disk = Storage::disk('local');
         $proxy = Mockery::mock($disk);
-        $proxy->shouldReceive('path')->with('initial-login.txt')->andReturn(sys_get_temp_dir().'/uploadiny-missing-'.uniqid().'/initial-login.txt');
+        $proxy->shouldReceive('path')->andReturnUsing(fn (string $path): string => $path === 'initial-login.txt.next'
+            ? sys_get_temp_dir().'/uploadiny-missing-'.uniqid().'/initial-login.txt.next'
+            : $disk->path($path));
         Storage::shouldReceive('disk')->with('local')->andReturn($proxy);
+        $thrown = null;
         try {
             $this->artisan('uploadiny:account', ['email' => 'overnight-permissions@example.test', '--generate' => true])->run();
-        } catch (\Throwable) {
+        } catch (\Throwable $error) {
+            $thrown = $error;
         }
+        $this->assertStringContainsString('chmod()', (string) $thrown?->getMessage());
+        $disk->assertMissing('initial-login.txt.next');
         $disk->assertMissing('initial-login.txt');
         $this->assertFalse(User::where('email', 'overnight-permissions@example.test')->exists());
     }

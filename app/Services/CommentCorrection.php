@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\UploadImage;
 use Illuminate\Support\Facades\Process;
 
 class CommentCorrection
@@ -35,7 +36,8 @@ class CommentCorrection
             throw new VisionFailure('malformed_response', 'The comment correction provider returned an invalid result.');
         }
         $length = mb_strlen($text);
-        if (abs(mb_strlen($corrected) - $length) > max(20, (int) ceil($length * 0.2))) {
+        // Feedback the owner could not save again from the editor is never stored.
+        if (mb_strlen($corrected) > UploadImage::FEEDBACK_MAX_CHARACTERS || abs(mb_strlen($corrected) - $length) > max(20, (int) ceil($length * 0.2))) {
             throw new VisionFailure('implausible_correction', 'The comment correction changed the text too much.');
         }
 
