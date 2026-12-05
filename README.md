@@ -267,8 +267,21 @@ verification and signed physical iPhone 0.15.2 build 39 installation, launch,
 and running-process proof. It shipped the recovery, queue-handoff, editor,
 orientation, canonical-recovery and Share Extension reliability repairs.
 
-The release candidate is **v0.17.1, candidate, not deployed**, with iPhone
-version **0.17.1 build 46**. It ships the verified overnight-scan repairs:
+The release candidate is **v0.17.2, candidate, not deployed**, with iPhone
+version **0.17.2 build 47**. It ships five workspace UX fixes plus routine
+Composer lock updates (`laravel/framework` 12.75.0, `laravel/sanctum` 4.5.0,
+`laravel/mcp` 1.3.0): a **Move to another project** button and modal in the
+file preview, plain Left/Right arrow-key navigation between files in preview,
+drag-and-drop from gallery upload cards onto sidebar projects
+(`PATCH /projects/{project}/chunks/{chunk}/project`), styled CSS confirmation
+dialogs replacing all native browser `confirm()` popups, and hiding top-right
+project header actions while previewing a file. No migration or new environment
+key is required.
+
+`v0.17.1` (`f98c1501a2`) completed FAST shipping on 29 November 2026 at
+01:17:34 UTC in 133 seconds. Its matching completed receipt records website/API
+verification and signed physical iPhone 0.17.1 build 46 installation, launch,
+and running-process proof. It shipped the verified overnight-scan repairs:
 Back pressed while a file is still loading no longer reopens the file being
 left, and the file kept on screen keeps refreshing a pending description.
 Choosing or adding a note clears an earlier mark selection, so Delete removes

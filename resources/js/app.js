@@ -1,6 +1,7 @@
 import { requestJson, requestText } from './workspace-request';
 import { createWorkspaceOperations } from './workspace-operations';
 import { enhanceAgentAccess } from './agent-access';
+import { confirmAction, isConfirmOpen } from './confirm-dialog';
 import { chunkStartFile, rememberChunkFile } from './chunk-memory';
 import { clipboardFiles } from './clipboard-files';
 import { keepLoadedImages } from './gallery-images';
@@ -38,9 +39,11 @@ if (workspace) {
     const config = JSON.parse(document.getElementById('workspace-config').textContent);
     const token = document.querySelector('meta[name="csrf-token"]').content;
     const dialog = document.getElementById('project-dialog');
+    const moveProjectDialog = document.getElementById('move-project-dialog');
     const form = document.getElementById('project-form');
     const nameInput = document.getElementById('project-name');
     const slugInput = document.getElementById('project-slug');
+    function anyDialogOpen() { return Boolean(dialog.open || moveProjectDialog?.open || isConfirmOpen()); }
     let slugEdited = false;
     const operations = createWorkspaceOperations();
     let active = null;
@@ -165,21 +168,36 @@ if (workspace) {
     nameInput.addEventListener('input', () => {
         if (!slugEdited) slugInput.value = nameInput.value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
     });
-    document.getElementById('delete-project-form')?.addEventListener('submit', event => {
-        if (!confirm('Permanently delete this project and all of its images and annotations?')) event.preventDefault();
+    document.getElementById('delete-project-form')?.addEventListener('submit', async event => {
+        const deleteForm = event.currentTarget;
+        if (deleteForm.dataset.confirmBypass === 'true') {
+            delete deleteForm.dataset.confirmBypass;
+            return;
+        }
+        event.preventDefault();
+        const accepted = await confirmAction({
+            title: 'Delete project?',
+            message: 'Permanently delete this project and all of its images and annotations?',
+            confirmLabel: 'Delete project',
+            danger: true,
+        });
+        if (!accepted) return;
+        deleteForm.dataset.confirmBypass = 'true';
+        deleteForm.submit();
     });
 
     const input = document.getElementById('image-input');
     const dropzone = document.getElementById('dropzone');
+    let draggingChunkId = null;
     document.querySelector('[data-upload-trigger]')?.addEventListener('click', () => input.click());
     dropzone?.addEventListener('click', () => input.click());
     dropzone?.addEventListener('keydown', event => { if (['Enter', ' '].includes(event.key)) { event.preventDefault(); input.click(); } });
     input?.addEventListener('change', () => { upload([...input.files]); input.value = ''; });
-    for (const eventName of ['dragenter', 'dragover']) dropzone?.addEventListener(eventName, event => { event.preventDefault(); dropzone.classList.add('dragging'); });
-    for (const eventName of ['dragleave', 'drop']) dropzone?.addEventListener(eventName, event => { event.preventDefault(); dropzone.classList.remove('dragging'); });
-    dropzone?.addEventListener('drop', event => upload([...event.dataTransfer.files]));
+    for (const eventName of ['dragenter', 'dragover']) dropzone?.addEventListener(eventName, event => { if (draggingChunkId) return; event.preventDefault(); dropzone.classList.add('dragging'); });
+    for (const eventName of ['dragleave', 'drop']) dropzone?.addEventListener(eventName, event => { if (draggingChunkId) return; event.preventDefault(); dropzone.classList.remove('dragging'); });
+    dropzone?.addEventListener('drop', event => { if (draggingChunkId) return; upload([...event.dataTransfer.files]); });
     document.addEventListener('paste', event => {
-        if (!config.project || active || dialog.open || event.target?.closest?.('input,textarea,[contenteditable]')) return;
+        if (!config.project || active || anyDialogOpen() || event.target?.closest?.('input,textarea,[contenteditable]')) return;
         const files = clipboardFiles(event.clipboardData);
         if (!files.length) return;
         event.preventDefault();
@@ -299,6 +317,8 @@ if (workspace) {
         document.getElementById('next-file').disabled = busy || index < 0 || index >= files.length - 1;
         document.getElementById('last-file').disabled = busy || index < 0 || index >= files.length - 1;
         document.getElementById('duplicate-image').disabled = busy || !active || active.media_type === 'video';
+        const openMoveButton = document.getElementById('open-move-project');
+        if (openMoveButton) openMoveButton.disabled = busy || !active;
     }
     for (const [id, offset] of [['first-file', 'first'], ['previous-file', -1], ['next-file', 1], ['last-file', 'last']]) {
         document.getElementById(id).addEventListener('click', () => {
@@ -368,10 +388,10 @@ if (workspace) {
         if (url === `${location.pathname}${location.search}${location.hash}`) return;
         history[mode === 'push' ? 'pushState' : 'replaceState'](null, '', url);
     }
-    function leaveEditor(invalidate = true) {
+    function leaveEditor(invalidate = true, allowDirty = false) {
         if (operations.saving) { notify('Wait for your feedback to finish saving.'); return false; }
         calloutEditor.finishText();
-        if (dirty && !confirm('Leave without saving your feedback?')) return false;
+        if (dirty && !allowDirty) return false;
         clearTimeout(autosaveTimer);
         clearTimeout(pollTimer);
         if (invalidate) loadGeneration++;
@@ -379,6 +399,7 @@ if (workspace) {
         video.pause(); video.removeAttribute('src'); video.removeAttribute('poster'); video.load();
         reportRequest++; document.getElementById('report-entries').replaceChildren();
         active = null; activeChunkId = null; unavailableChunkFiles = null; source = null; dirty = false;
+        if (moveProjectDialog?.open) moveProjectDialog.close();
         document.getElementById('editor').hidden = true;
         document.getElementById('gallery').hidden = false;
         if (invalidate) syncImageUrl(null);
@@ -388,7 +409,17 @@ if (workspace) {
         if (operations.editorBusy || draft || eraseStart || calloutEditor.busy()) return;
         calloutEditor.finishText();
         if (dirty && unavailableChunkFiles === null && !await saveFeedback()) return;
-        if (!leaveEditor()) return;
+        let allowDirty = false;
+        if (dirty) {
+            allowDirty = await confirmAction({
+                title: 'Unsaved feedback',
+                message: 'Leave without saving your feedback?',
+                confirmLabel: 'Leave without saving',
+                danger: true,
+            });
+            if (!allowDirty) return;
+        }
+        if (!leaveEditor(true, allowDirty)) return;
         const announced = arrivalAnnounced; arrivalAnnounced = null;
         const outcome = await refreshGallery(true);
         if (outcome === 'failed' || outcome === 'stale') location.reload();
@@ -439,6 +470,54 @@ if (workspace) {
     });
     let viewStore = null;
     try { viewStore = localStorage; } catch { viewStore = null; }
+    function clearDropTargets() {
+        document.querySelectorAll('.project-link.drop-target').forEach(link => link.classList.remove('drop-target'));
+    }
+    async function moveChunkToProject(chunkId, targetProjectId, targetProjectName) {
+        if (!chunkId || !targetProjectId || targetProjectId === config.project?.id || !config.chunk_move_url || operations.busy) return;
+        operations.transferring = true;
+        try {
+            const result = await request(config.chunk_move_url.replace('__chunk__', encodeURIComponent(chunkId)), {
+                method: 'PATCH',
+                body: JSON.stringify({ project_id: targetProjectId }),
+            });
+            invalidateDestinations();
+            pageVersion++;
+            operations.transferring = false;
+            const outcome = await refreshGallery(true);
+            if (outcome === 'failed' || outcome === 'stale') { location.reload(); return; }
+            const destination = result.project_name || targetProjectName || 'another project';
+            notifyTransient(result.moved_count > 1 ? `Moved ${result.moved_count} files to ${destination}.` : `Moved to ${destination}.`);
+        } catch (error) {
+            operations.transferring = false;
+            notify(error.message, true);
+        }
+    }
+    const projectNav = document.querySelector('.project-nav');
+    projectNav?.addEventListener('dragover', event => {
+        if (!draggingChunkId) return;
+        const link = event.target?.closest?.('.project-link[data-project-id]');
+        if (!link || Number(link.dataset.projectId) === config.project?.id) return;
+        event.preventDefault();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+        clearDropTargets();
+        link.classList.add('drop-target');
+    });
+    projectNav?.addEventListener('dragleave', event => {
+        const link = event.target?.closest?.('.project-link[data-project-id]');
+        if (link && !link.contains(event.relatedTarget)) link.classList.remove('drop-target');
+    });
+    projectNav?.addEventListener('drop', event => {
+        const link = event.target?.closest?.('.project-link[data-project-id]');
+        clearDropTargets();
+        const chunkId = draggingChunkId || event.dataTransfer?.getData?.('application/x-uploadiny-chunk');
+        draggingChunkId = null;
+        if (!link || !chunkId) return;
+        const targetProjectId = Number(link.dataset.projectId);
+        if (!targetProjectId || targetProjectId === config.project?.id) return;
+        event.preventDefault();
+        moveChunkToProject(chunkId, targetProjectId, link.dataset.projectName);
+    });
     const boundTiles = new WeakSet();
     function bindGallery() {
         document.querySelectorAll('[data-open-image]').forEach(button => {
@@ -447,6 +526,21 @@ if (workspace) {
             button.addEventListener('click', () => {
                 const start = chunkStartFile(viewStore, button.dataset.chunk, membership(button)) ?? button.dataset.openImage;
                 openImage(start, start === button.dataset.openImage && button.dataset.playRecording === 'true');
+            });
+            button.addEventListener('dragstart', event => {
+                if (!config.project || !config.chunk_move_url || operations.busy) { event.preventDefault(); return; }
+                draggingChunkId = button.dataset.chunk;
+                button.classList.add('is-dragging');
+                if (event.dataTransfer) {
+                    event.dataTransfer.effectAllowed = 'move';
+                    event.dataTransfer.setData('application/x-uploadiny-chunk', draggingChunkId);
+                    event.dataTransfer.setData('text/plain', draggingChunkId);
+                }
+            });
+            button.addEventListener('dragend', () => {
+                draggingChunkId = null;
+                button.classList.remove('is-dragging');
+                clearDropTargets();
             });
         });
     }
@@ -823,7 +917,7 @@ if (workspace) {
     stage.addEventListener('pointercancel', endPan);
     document.addEventListener('keydown', event => {
         if (event.key !== ' ' || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
-        if (!active || !source || dialog.open || draft || eraseStart || calloutEditor.busy()) return;
+        if (!active || !source || anyDialogOpen() || draft || eraseStart || calloutEditor.busy()) return;
         if (isInteractiveTarget(event.target)) return;
         event.preventDefault();
         setPanMode(true);
@@ -894,8 +988,8 @@ if (workspace) {
         commitStrokes(strokes.filter((_, position) => position !== index));
     });
     document.addEventListener('keydown', event => {
-        const action = drawingShortcutAction(event, { active, source, saving: operations.editorBusy, draft: draft || eraseStart || calloutEditor.busy(), modalOpen: dialog.open, selected: selectedIndex !== null });
-        if (!action) { if (event.key === 'Escape' && selectedIndex !== null && !dialog.open) { selectedIndex = null; repaint(); } return; }
+        const action = drawingShortcutAction(event, { active, source, saving: operations.editorBusy, draft: draft || eraseStart || calloutEditor.busy(), modalOpen: anyDialogOpen(), selected: selectedIndex !== null });
+        if (!action) { if (event.key === 'Escape' && selectedIndex !== null && !anyDialogOpen()) { selectedIndex = null; repaint(); } return; }
         event.preventDefault();
         if (action === 'undo' || action === 'redo') calloutEditor.finishText();
         document.getElementById(action === 'undo' || action === 'redo' ? `${action}-drawing` : action).click();
@@ -997,27 +1091,61 @@ if (workspace) {
             notify(error.message, true);
         }
     });
-    document.getElementById('move-image').addEventListener('click', async event => {
+    async function moveActiveImageToProject(projectId, triggerButton = null) {
         if (!active || operations.editorBusy || draft || eraseStart || calloutEditor.busy()) return;
         calloutEditor.finishText();
         if (dirty && !await saveFeedback()) return;
         operations.transferring = true; comments.disabled = true; updateChunkNavigation();
-        event.currentTarget.disabled = true;
-        try { const result = await request(`/images/${active.id}/project`, { method: 'PATCH', body: JSON.stringify({ project_id: Number(document.getElementById('move-project').value) }) }); dirty = false; syncImageUrl(null); location.href = result.project_url; }
-        catch (error) { notify(error.message, true); event.target.disabled = false; }
-        finally { operations.transferring = false; comments.disabled = false; updateChunkNavigation(); }
+        const optionButtons = [...document.querySelectorAll('[data-move-target-project]')];
+        if (triggerButton) triggerButton.disabled = true;
+        optionButtons.forEach(button => { button.disabled = true; });
+        try {
+            const result = await request(`/images/${active.id}/project`, { method: 'PATCH', body: JSON.stringify({ project_id: Number(projectId) }) });
+            dirty = false;
+            syncImageUrl(null);
+            if (moveProjectDialog?.open) moveProjectDialog.close();
+            location.href = result.project_url;
+        } catch (error) {
+            notify(error.message, true);
+            if (triggerButton) triggerButton.disabled = false;
+            optionButtons.forEach(button => { button.disabled = false; });
+        } finally {
+            operations.transferring = false; comments.disabled = false; updateChunkNavigation();
+        }
+    }
+    document.getElementById('open-move-project')?.addEventListener('click', () => {
+        if (!active || operations.editorBusy || draft || eraseStart || calloutEditor.busy() || !moveProjectDialog) return;
+        moveProjectDialog.showModal();
+    });
+    document.querySelector('[data-close-move-project]')?.addEventListener('click', () => moveProjectDialog?.close());
+    moveProjectDialog?.addEventListener('click', event => { if (event.target === moveProjectDialog) moveProjectDialog.close(); });
+    document.getElementById('move-project-list')?.addEventListener('click', event => {
+        const option = event.target?.closest?.('[data-move-target-project]');
+        if (!option) return;
+        moveActiveImageToProject(option.dataset.moveTargetProject, option);
+    });
+    document.getElementById('move-image').addEventListener('click', event => {
+        moveActiveImageToProject(document.getElementById('move-project').value, event.currentTarget);
     });
     document.getElementById('delete-image').addEventListener('click', async event => {
-        if (!active || operations.editorBusy || draft || eraseStart || calloutEditor.busy() || !confirm('Permanently delete this file and all of its feedback?')) return;
+        if (!active || operations.editorBusy || draft || eraseStart || calloutEditor.busy()) return;
+        const trigger = event.currentTarget;
+        const accepted = await confirmAction({
+            title: 'Delete file?',
+            message: 'Permanently delete this file and all of its feedback?',
+            confirmLabel: 'Delete file',
+            danger: true,
+        });
+        if (!accepted || !active || operations.editorBusy || draft || eraseStart || calloutEditor.busy()) return;
         operations.transferring = true; comments.disabled = true; clearTimeout(autosaveTimer); updateChunkNavigation();
-        event.currentTarget.disabled = true;
+        trigger.disabled = true;
         const deleted = active.id;
         const deletedChunk = chunkIdentity(deleted);
         const files = currentChunk(); const index = files.indexOf(deleted);
         const neighbour = index < 0 ? null : files[index + 1] ?? files[index - 1] ?? null;
         let removed = false;
         try { if (savePromise) await savePromise; await request(`/images/${deleted}`, { method: 'DELETE' }); dirty = false; clearTimeout(autosaveTimer); removed = true; }
-        catch (error) { notify(error.message, true); event.target.disabled = false; }
+        catch (error) { notify(error.message, true); trigger.disabled = false; }
         finally { operations.transferring = false; comments.disabled = false; updateChunkNavigation(); }
         if (!removed) return;
         const card = chunkCard(deleted);
@@ -1029,7 +1157,7 @@ if (workspace) {
             await openImage(neighbour, false, true);
             if (!active) { syncImageUrl(null); location.reload(); return; }
         } else { syncImageUrl(null); await refreshGallery(true); }
-        event.target.disabled = false;
+        trigger.disabled = false;
         notifyTransient('File deleted.');
     });
     window.addEventListener('pagehide', () => {
@@ -1047,7 +1175,7 @@ if (workspace) {
         clearTimeout(noticeTimer);
         noticeTimer = setTimeout(() => { if (message.textContent === text) message.hidden = true; }, 6000);
     }
-    function galleryBusy() { return Boolean(active) || operations.loading || dialog.open || operations.navigating || operations.transferring || operations.saving; }
+    function galleryBusy() { return Boolean(active) || operations.loading || anyDialogOpen() || operations.navigating || operations.transferring || operations.saving; }
     function pageState(chunk) { return [chunk?.id ?? '', chunk?.completed_at ?? '', String(chunk?.file_count ?? '')].join('|'); }
     function shownState() { return [workspace.dataset.latest ?? '', workspace.dataset.latestCompleted ?? '', workspace.dataset.latestCount ?? ''].join('|'); }
     function applyPage(page) {

@@ -1,5 +1,41 @@
 # Where Are We — Uploadiny
 
+## 2026-12-05 — v0.17.2 candidate, not deployed
+
+- Baseline: completed v0.17.1 (`f98c1501a2`); the candidate is all eligible
+  uncommitted source on top of it, including routine `composer.lock` updates
+  (`laravel/framework` 12.75.0, `laravel/sanctum` 4.5.0, `laravel/mcp` 1.3.0).
+  Local agent/tool configuration (`.agents/`, `.ai/`, `.claude/`, `.codex/`,
+  `.mcp.json`, root and mobile `AGENTS.md`/`CLAUDE.md`) is excluded and preserved.
+- iPhone version 0.17.2 build 47 (version bump only; no native source change).
+- Scope: five workspace UX fixes — (1) visible **Move to another project**
+  button and modal picker in the preview header; (2) plain Left/Right arrow-key
+  navigation between files in preview outside editable fields (retaining
+  ⌘/Ctrl+Arrow while typing); (3) drag-and-drop from gallery upload cards onto
+  sidebar projects backed by `PATCH /projects/{project}/chunks/{chunk}/project`
+  (transactional, project-scoped, rejecting drafts); (4) shared styled CSS
+  confirmation dialog (`#confirm-dialog`) replacing every native browser
+  `confirm()` popup across workspace and Agent API access; (5) hiding top-right
+  project header actions while previewing a file.
+- No migration, no new environment key. FAST recommended.
+- Passed: targeted PHP suite 48 tests / 772 assertions (including new
+  `ChunkMoveTest`), Pint, PHP syntax (3 changed PHP files), Composer
+  validation, Vite build, 169 web JS tests, mobile TypeScript and 36 native
+  Share Extension checks (zero skips). Unsigned Xcode Release compilation was
+  not rerun because no native source changed; shipping performs the signed build.
+- Browser/Safari visual acceptance of the modals and drag-and-drop and physical
+  Share Sheet acceptance remain unverified. No deployment, device installation,
+  PHP quality gate, backup or CI/CD in preparation.
+
+## 2026-12-05 — Previous v0.17.1 deployment receipt reconciled
+
+Matching completed `deployed.json` and `current.json` run
+`eaf456e3ab2c41f694f980ef35ab193c` records v0.17.1 (`f98c1501a2`)
+completed FAST shipping on 29 November 2026 at 01:17:34 UTC in 133 seconds,
+with website/API and signed physical iPhone 0.17.1 build 46 installation,
+launch and process proof. This preparation made no fresh production connection.
+The candidate entries below remain historical preparation records.
+
 ## 2026-11-29 — v0.17.1 candidate, not deployed
 
 - Baseline: completed v0.17.0 (`8f569a3ce1`); the candidate is all eligible

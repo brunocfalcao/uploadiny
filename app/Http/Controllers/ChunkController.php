@@ -6,6 +6,7 @@ namespace App\Http\Controllers;
 
 use App\Http\Requests\AppendChunkImageRequest;
 use App\Http\Requests\ChunkUploadRequest;
+use App\Http\Requests\MoveImageRequest;
 use App\Http\Requests\StartChunkRequest;
 use App\Jobs\DescribeUploadImage;
 use App\Jobs\DiscardIncompleteUpload;
@@ -135,5 +136,40 @@ class ChunkController extends Controller
         $deletion->chunk($chunk);
 
         return response()->json(['message' => 'Incomplete upload discarded.']);
+    }
+
+    public function move(MoveImageRequest $request, Project $project, UploadChunk $chunk): JsonResponse
+    {
+        $targetId = $request->integer('project_id');
+        $movedCount = 0;
+        $target = null;
+
+        DB::transaction(function () use ($project, $chunk, $targetId, &$movedCount, &$target): void {
+            $projectIds = array_values(array_unique([$project->id, $targetId]));
+            sort($projectIds);
+            $projects = Project::query()->whereKey($projectIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $target = $projects->get($targetId);
+            abort_unless($projects->has($project->id) && $target !== null, 404);
+
+            $lockedChunk = UploadChunk::query()->lockForUpdate()->findOrFail($chunk->id);
+            abort_unless($lockedChunk->status === 'complete', 422, 'Only completed uploads can be moved.');
+
+            if ($target->id === $project->id) {
+                return;
+            }
+
+            $movedCount = UploadImage::query()
+                ->where('chunk_id', $lockedChunk->id)
+                ->where('project_id', $project->id)
+                ->update(['project_id' => $target->id]);
+
+            abort_if($movedCount === 0, 404, 'No files in this upload belong to this project.');
+        });
+
+        return response()->json([
+            'moved_count' => $movedCount,
+            'project_name' => $target->name,
+            'project_url' => route('projects.show', $target),
+        ]);
     }
 }

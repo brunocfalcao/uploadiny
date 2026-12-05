@@ -41,15 +41,31 @@ test('save and chunk navigation work while typing and without a drawable preview
     assert.equal(drawingShortcutAction(shortcutEvent(), { ...readyEditor, source: null }), null);
 });
 
+test('plain left and right arrows navigate files only outside editable fields', () => {
+    const editableTarget = { closest: selector => selector.includes('textarea') ? {} : null };
+    for (const [key, action] of [['ArrowLeft', 'previous-file'], ['ArrowRight', 'next-file']]) {
+        const plain = overrides => shortcutEvent({ key, ctrlKey: false, metaKey: false, ...overrides });
+        assert.equal(drawingShortcutAction(plain(), readyEditor), action);
+        assert.equal(drawingShortcutAction(plain(), { ...readyEditor, source: null }), action);
+        assert.equal(drawingShortcutAction(plain({ target: editableTarget }), readyEditor), null);
+        assert.equal(drawingShortcutAction(plain({ shiftKey: true }), readyEditor), null);
+        assert.equal(drawingShortcutAction(plain({ altKey: true }), readyEditor), null);
+        assert.equal(drawingShortcutAction(plain(), { ...readyEditor, modalOpen: true }), null);
+    }
+});
+
 test('shortcuts leave native keys and unavailable editor states untouched', () => {
     for (const key of ['z', 'Enter', 'ArrowLeft', 'ArrowRight']) {
         const event = shortcutEvent({ key });
         for (const state of [{ active: null }, { saving: true }, { draft: {} }, { modalOpen: true }]) {
             assert.equal(drawingShortcutAction(event, { ...readyEditor, ...state }), null);
         }
-        for (const flags of [{ metaKey: false, ctrlKey: false }, { altKey: true }, { isComposing: true }, { defaultPrevented: true }]) {
+        for (const flags of [{ altKey: true }, { isComposing: true }, { defaultPrevented: true }]) {
             assert.equal(drawingShortcutAction({ ...event, ...flags }, readyEditor), null);
         }
+    }
+    for (const key of ['z', 'Enter']) {
+        assert.equal(drawingShortcutAction(shortcutEvent({ key, metaKey: false, ctrlKey: false }), readyEditor), null);
     }
 });
 

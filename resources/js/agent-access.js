@@ -1,3 +1,5 @@
+import { confirmAction } from './confirm-dialog.js';
+
 export function enhanceAgentAccess(root = document) {
     root.querySelector('[data-reveal-key]')?.addEventListener('click', event => {
         const button = event.currentTarget;
@@ -39,13 +41,25 @@ export function enhanceAgentAccess(root = document) {
         }
     }));
 
-    root.querySelectorAll('[data-confirm-action]').forEach(form => form.addEventListener('submit', event => {
-        if (!confirm(form.dataset.confirmAction)) {
-            event.preventDefault();
+    root.querySelectorAll('[data-confirm-action]').forEach(form => form.addEventListener('submit', async event => {
+        if (form.dataset.confirmBypass === 'true') {
+            delete form.dataset.confirmBypass;
             return;
         }
+        event.preventDefault();
+        const accepted = await confirmAction({
+            title: form.dataset.confirmTitle || 'Confirm action',
+            message: form.dataset.confirmAction,
+            confirmLabel: form.dataset.confirmButton || 'Confirm',
+            danger: form.dataset.confirmTone !== 'primary',
+        }, root);
+        if (!accepted) return;
         const button = form.querySelector('button[type="submit"]');
-        button.disabled = true;
-        button.textContent = form.dataset.confirmLabel ?? 'Saving…';
+        if (button) {
+            button.disabled = true;
+            button.textContent = form.dataset.confirmLabel ?? 'Saving…';
+        }
+        form.dataset.confirmBypass = 'true';
+        form.submit();
     }));
 }

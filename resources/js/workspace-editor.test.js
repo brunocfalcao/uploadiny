@@ -99,7 +99,7 @@ function workspace(t, search = '', storage = memoryStorage(), extraConfig = {}) 
             abort() { this.emit('abort'); }
         }, clearTimeout: id => timers.delete(id),
         setTimeout: callback => { timers.set(++timerId, callback); return timerId; }, setInterval: callback => { intervals.push(callback); return intervals.length; }, clearInterval() {},
-        location: where, confirm: () => true,
+        location: where, confirmAction: async () => true, isConfirmOpen: () => false,
         DOMParser: class {
             parseFromString() {
                 const next = remote.page;

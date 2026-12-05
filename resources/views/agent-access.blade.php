@@ -21,12 +21,12 @@
         @endif
         <p class="copy-status muted" data-copy-status role="status" aria-live="polite"></p>
         <div class="access-actions">
-            <form method="POST" action="{{ route('agent-access.store') }}" @if($apiKey) data-confirm-action="Rotate the API key? Agents using the current key will lose access until you update their configuration." @endif>
+            <form method="POST" action="{{ route('agent-access.store') }}" @if($apiKey) data-confirm-action="Rotate the API key? Agents using the current key will lose access until you update their configuration." data-confirm-title="Rotate API key?" data-confirm-button="Rotate API key" data-confirm-tone="primary" @endif>
                 @csrf
                 <button class="button button-primary" type="submit">{{ $apiKey ? 'Rotate API key' : 'Generate API key' }}</button>
             </form>
             @if($apiKey)
-                <form method="POST" action="{{ route('agent-access.destroy') }}" data-confirm-action="Revoke agent API access? Your iPhone will stay connected.">
+                <form method="POST" action="{{ route('agent-access.destroy') }}" data-confirm-action="Revoke agent API access? Your iPhone will stay connected." data-confirm-title="Revoke API key?" data-confirm-button="Revoke API key">
                     @csrf @method('DELETE')
                     <button class="button danger" type="submit">Revoke API key</button>
                 </form>
