@@ -80,7 +80,7 @@ final class SmokeUploadinyMcp extends Command
 
             $this->step = 'tool discovery';
             $tools = $this->rpc($agent, 'tools/list');
-            $this->require(array_column($tools->json('result.tools') ?? [], 'name') === ['list_projects', 'get_feedback', 'get_asset', 'get_recording_frames', 'delete_chunk'], 'Unexpected MCP tools.');
+            $this->require(array_column($tools->json('result.tools') ?? [], 'name') === ['list_projects', 'list_chunks', 'get_feedback', 'get_asset', 'get_recording_frames', 'delete_chunk'], 'Unexpected MCP tools.');
             $deleteTool = [];
             foreach ($tools->json('result.tools') ?? [] as $definition) {
                 if (($definition['name'] ?? null) === 'delete_chunk') {

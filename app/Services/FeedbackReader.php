@@ -7,6 +7,7 @@ namespace App\Services;
 use App\Project;
 use App\UploadChunk;
 use App\UploadImage;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Validation\ValidationException;
 
@@ -50,15 +51,46 @@ final class FeedbackReader
             }
             $query->finishedAfter($cursor);
         }
-        $chunk = $query->with(['images' => fn ($query) => $query->where('project_id', $project->id)->orderBy('id')])->newestFinishedFirst()->first();
+        $chunk = $this->withProjectImages($query, $project)->newestFinishedFirst()->first();
         if ($chunk === null) {
             return ['project' => $this->projectData($project), 'chunk' => null];
         }
-        $images = $chunk->images->map(fn (UploadImage $image): array => $this->image($image, $includeDescriptions))->values()->all();
+
+        return ['project' => $this->projectData($project), 'chunk' => $this->chunkPayload($project, $chunk, $includeDescriptions)];
+    }
+
+    /**
+     * One completed chunk by UUID, with the same visibility as latest(): drafts, other projects' chunks and chunks with no assets left in this project are not found.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function chunk(Project $project, string $chunkUuid, bool $includeDescriptions = true): ?array
+    {
+        $chunk = $this->withProjectImages($project->chunks()->where('uuid', $chunkUuid), $project)->first();
+        if ($chunk === null) {
+            return null;
+        }
+
+        return ['project' => $this->projectData($project), 'chunk' => $this->chunkPayload($project, $chunk, $includeDescriptions)];
+    }
+
+    /**
+     * Completed chunks with assets in this project, newest first. Compact: no image URLs, descriptions or marks, only mark counts.
+     *
+     * @return array<string, mixed>
+     */
+    public function chunks(Project $project, int $limit = 10): array
+    {
+        $chunks = $this->withProjectImages($project->chunks(), $project)->newestFinishedFirst()->limit($limit)->get();
 
         return [
             'project' => $this->projectData($project),
-            'chunk' => ['id' => $chunk->uuid, 'uploaded_at' => $chunk->uploadedAt()->toIso8601String(), 'review_token' => $chunk->reviewToken($project, $chunk->images), 'settling' => in_array(true, array_column($images, 'feedback_settling'), true), 'images' => $images],
+            'chunks' => $chunks->map(fn (UploadChunk $chunk): array => [
+                'id' => $chunk->uuid,
+                'uploaded_at' => $chunk->uploadedAt()->toIso8601String(),
+                'asset_count' => $chunk->images->count(),
+                'assets' => $chunk->images->map(fn (UploadImage $image): array => $this->summary($image))->values()->all(),
+            ])->values()->all(),
         ];
     }
 
@@ -82,6 +114,30 @@ final class FeedbackReader
             'marks' => $marks,
             'feedback_updated_at' => $image->feedback_updated_at?->toIso8601String(),
             'feedback_settling' => $image->feedback_updated_at !== null && $image->feedback_updated_at->gt(Carbon::now()->subSeconds(self::SETTLING_SECONDS)),
+        ];
+    }
+
+    /** @return Builder<UploadChunk> */
+    private function withProjectImages(Builder $query, Project $project): Builder
+    {
+        return $query->with(['images' => fn ($images) => $images->where('project_id', $project->id)->orderBy('id')]);
+    }
+
+    /** @return array<string, mixed> */
+    private function chunkPayload(Project $project, UploadChunk $chunk, bool $includeDescriptions): array
+    {
+        $images = $chunk->images->map(fn (UploadImage $image): array => $this->image($image, $includeDescriptions))->values()->all();
+
+        return ['id' => $chunk->uuid, 'uploaded_at' => $chunk->uploadedAt()->toIso8601String(), 'review_token' => $chunk->reviewToken($project, $chunk->images), 'settling' => in_array(true, array_column($images, 'feedback_settling'), true), 'images' => $images];
+    }
+
+    /** @return array<string, mixed> */
+    private function summary(UploadImage $image): array
+    {
+        return [
+            'id' => $image->uuid, 'name' => $image->name, 'original_name' => $image->original_name,
+            'media_type' => $image->mediaType(), 'revision' => $image->feedback_revision,
+            'mark_count' => count($this->marks($image->annotations ?? [])), 'comments' => $image->comments ?? '',
         ];
     }
 

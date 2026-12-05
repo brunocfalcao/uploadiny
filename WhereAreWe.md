@@ -1,5 +1,39 @@
 # Where Are We — Uploadiny
 
+## 2026-12-05 — v0.18.0 candidate, not deployed
+
+- Baseline: completed v0.17.2 (`bc6b5a40e1`); the candidate is all eligible
+  uncommitted source on top of it. Local agent/tool configuration (`.agents/`,
+  `.ai/`, `.claude/`, `.codex/`, `.mcp.json`, root and mobile
+  `AGENTS.md`/`CLAUDE.md`) is excluded and preserved.
+- iPhone version 0.18.0 build 48 (version bump only; no native source change).
+- Scope: coding agents can now see more than the newest upload. New MCP tool
+  `list_chunks(project_canonical, limit)` lists recent completed chunks,
+  newest first (10 by default, 50 at most), with each asset's ID, name, type,
+  revision, mark count and exact comments, without image content or AI
+  descriptions. `get_feedback` accepts `chunk_id` to open one listed chunk in
+  the same shape as the latest batch; it cannot be combined with
+  `after_chunk`. Drafts, other projects' chunks and chunks with no assets left
+  in the project are not listed and not found. MCP server version 1.4.0;
+  `uploadiny:mcp-smoke` expects the six tools.
+- No migration, no new environment key, no dependency change. FAST recommended.
+- Passed: targeted PHP suite 111 tests / 963 assertions (including the new
+  `McpChunkListingTest`), Pint, PHP syntax (6 changed PHP files), and a clean
+  `composer dump-autoload` (no PSR-4 warning). No frontend, Composer manifest
+  or native source change, so the Vite build, Composer validation and native
+  compilation were not rerun.
+- No deployment, device installation, PHP quality gate, backup or CI/CD in
+  preparation.
+
+## 2026-12-05 — Previous v0.17.2 deployment receipt reconciled
+
+Matching completed `deployed.json` and `current.json` run
+`9639e45ca4da496dbde3f5f3f41ba37d` records v0.17.2 (`bc6b5a40e1`)
+completed FAST shipping on 5 December 2026 at 16:06:25 UTC in 2,313 seconds,
+with website/API and signed physical iPhone 0.17.2 build 47 installation,
+launch and process proof. This preparation made no fresh production connection.
+The candidate entries below remain historical preparation records.
+
 ## 2026-12-05 — v0.17.2 candidate, not deployed
 
 - Baseline: completed v0.17.1 (`f98c1501a2`); the candidate is all eligible

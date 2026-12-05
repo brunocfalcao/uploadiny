@@ -105,10 +105,14 @@ Configure the client with the backoffice's Agent API access key as an
 changes both REST and MCP access. Phone keys and browser sessions cannot use
 the MCP server.
 
-The server exposes five tools:
+The server exposes six tools:
 
 - `list_projects`: discover project names and their six-letter codes.
-- `get_feedback(project_canonical)`: retrieve the latest completed batch,
+- `list_chunks(project_canonical, limit)`: list recent completed batches,
+  newest first (10 by default, 50 at most), with each asset's ID, name, type,
+  revision, mark count and exact comments, but no image content.
+- `get_feedback(project_canonical, chunk_id)`: retrieve the latest completed
+  batch, or the exact batch named by `chunk_id`,
   including exact comments, annotations, asset IDs, feedback revisions, and
   the `review_token` identifying those reviewed contents. Marked screenshots
   include their saved annotated image in this same call by default, labeled
@@ -267,16 +271,23 @@ verification and signed physical iPhone 0.15.2 build 39 installation, launch,
 and running-process proof. It shipped the recovery, queue-handoff, editor,
 orientation, canonical-recovery and Share Extension reliability repairs.
 
-The release candidate is **v0.17.2, candidate, not deployed**, with iPhone
-version **0.17.2 build 47**. It ships five workspace UX fixes plus routine
-Composer lock updates (`laravel/framework` 12.75.0, `laravel/sanctum` 4.5.0,
-`laravel/mcp` 1.3.0): a **Move to another project** button and modal in the
-file preview, plain Left/Right arrow-key navigation between files in preview,
-drag-and-drop from gallery upload cards onto sidebar projects
-(`PATCH /projects/{project}/chunks/{chunk}/project`), styled CSS confirmation
-dialogs replacing all native browser `confirm()` popups, and hiding top-right
-project header actions while previewing a file. No migration or new environment
-key is required.
+The release candidate is **v0.18.0, candidate, not deployed**, with iPhone
+version **0.18.0 build 48**. It adds the MCP `list_chunks` tool and the
+`get_feedback` `chunk_id` option described above, so a coding agent can see
+and open recent completed chunks, not only the newest one. No migration, new
+environment key or dependency change is required.
+
+`v0.17.2` (`bc6b5a40e1`) completed FAST shipping on 5 December 2026 at
+16:06:25 UTC in 2,313 seconds. Its matching completed receipt records
+website/API verification and signed physical iPhone 0.17.2 build 47
+installation, launch, and running-process proof. It shipped five workspace UX
+fixes plus routine Composer lock updates (`laravel/framework` 12.75.0,
+`laravel/sanctum` 4.5.0, `laravel/mcp` 1.3.0): a **Move to another project**
+button and modal in the file preview, plain Left/Right arrow-key navigation
+between files in preview, drag-and-drop from gallery upload cards onto sidebar
+projects (`PATCH /projects/{project}/chunks/{chunk}/project`), styled CSS
+confirmation dialogs replacing all native browser `confirm()` popups, and
+hiding top-right project header actions while previewing a file.
 
 `v0.17.1` (`f98c1501a2`) completed FAST shipping on 29 November 2026 at
 01:17:34 UTC in 133 seconds. Its matching completed receipt records website/API
